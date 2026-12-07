@@ -12,7 +12,7 @@ final class Recorder: NSObject, SCStreamDelegate, SCRecordingOutputDelegate {
     var onPhaseChange: ((Phase) -> Void)?
     var onFinish: ((URL?) -> Void)?
     var onFailure: ((Error) -> Void)?
-    var beforeCapture: (() async -> RecordingAudioSettings?)?
+    var beforeCapture: (() async -> RecordingSelection?)?
     private(set) var phase: Phase = .starting {
         didSet { onPhaseChange?(phase) }
     }
@@ -43,8 +43,35 @@ final class Recorder: NSObject, SCStreamDelegate, SCRecordingOutputDelegate {
                 finishWithoutRecording()
                 return
             }
-            guard let display = content.displays.first(where: { $0.displayID == CGMainDisplayID() })
+            guard let initialDisplay = content.displays.first(where: { $0.displayID == CGMainDisplayID() })
                 ?? content.displays.first else {
+                throw RecordingError.noDisplay
+            }
+
+            let selection: RecordingSelection
+            if let beforeCapture {
+                guard let selected = await beforeCapture(), !stopRequested else {
+                    finishWithoutRecording()
+                    return
+                }
+                selection = selected
+            } else {
+                selection = RecordingSelection(displayID: initialDisplay.displayID, audio: RecordingAudioSettings())
+            }
+
+            var selectedDisplay = content.displays.first { $0.displayID == selection.displayID }
+            if selectedDisplay == nil {
+                // A monitor can be connected while the countdown is open.
+                let updatedContent = try await SCShareableContent.excludingDesktopWindows(
+                    false, onScreenWindowsOnly: true
+                )
+                guard !stopRequested else {
+                    finishWithoutRecording()
+                    return
+                }
+                selectedDisplay = updatedContent.displays.first { $0.displayID == selection.displayID }
+            }
+            guard let display = selectedDisplay, CGDisplayIsActive(display.displayID) != 0 else {
                 throw RecordingError.noDisplay
             }
 
@@ -61,15 +88,7 @@ final class Recorder: NSObject, SCStreamDelegate, SCRecordingOutputDelegate {
             config.showsCursor = true
             config.captureDynamicRange = .SDR
 
-            var audio = RecordingAudioSettings()
-            if let beforeCapture {
-                guard let selectedAudio = await beforeCapture(), !stopRequested else {
-                    finishWithoutRecording()
-                    return
-                }
-                audio = selectedAudio
-            }
-            // Apply the final choices after the hoverable countdown has completed.
+            let audio = selection.audio
             if audio.microphone {
                 guard AVCaptureDevice.authorizationStatus(for: .audio) == .authorized else {
                     throw RecordingError.microphonePermission

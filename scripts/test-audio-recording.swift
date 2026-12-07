@@ -14,7 +14,7 @@ struct AudioRecordingCheck {
             systemAudio: CommandLine.arguments.contains("--system-audio"),
             microphone: CommandLine.arguments.contains("--microphone")
         )
-        recorder.beforeCapture = { audio }
+        recorder.beforeCapture = { RecordingSelection(displayID: CGMainDisplayID(), audio: audio) }
         recorder.onPhaseChange = { phase in
             if case .recording = phase {
                 Task {

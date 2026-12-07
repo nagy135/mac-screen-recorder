@@ -13,7 +13,9 @@ struct CountdownCheck {
         let trackingMonitor = NSEvent.addLocalMonitorForEvents(matching: [.mouseEntered, .mouseExited]) { _ in nil }
         Task { @MainActor in
             do {
-                let countdown = RecordingCountdown(microphoneAuthorizationStatus: { .authorized })
+                let pointer = TestPointer()
+                let countdown = RecordingCountdown(microphoneAuthorizationStatus: { .authorized },
+                                                   pointerLocation: { pointer.location })
                 let result = Task { await countdown.run() }
                 try await Task.sleep(for: .milliseconds(100))
                 let panel = app.windows.first { $0.isVisible && $0 is NSPanel }!
@@ -22,13 +24,13 @@ struct CountdownCheck {
                                               modifierFlags: [], timestamp: 0,
                                               windowNumber: panel.windowNumber, context: nil,
                                               eventNumber: 0, clickCount: 0, pressure: 0)!
-                content.mouseExited(with: event)
+                pointer.exit(content, event: event)
                 try await Task.sleep(for: .milliseconds(2_100))
                 let number = descendants(content).compactMap { $0 as? NSTextField }
                     .first { $0.accessibilityLabel() == "Recording countdown" }!
                 precondition(number.stringValue == "1", "Countdown must run 3, 2, 1; received \(number.stringValue)")
                 let center = NSPoint(x: panel.frame.midX, y: panel.frame.midY)
-                content.mouseEntered(with: event)
+                pointer.enter(content, event: event)
                 try await Task.sleep(for: .milliseconds(100))
                 precondition(panel.frame.width > 180 && panel.frame.width < 240,
                              "Morph must animate the shell between its endpoints")
@@ -70,7 +72,7 @@ struct CountdownCheck {
                 try await saveWindowSnapshot(panel, to: "dist/countdown-audio-window.png")
                 try await Task.sleep(for: .milliseconds(3_200))
                 precondition(panel.isVisible, "Hover must pause longer than the original countdown")
-                content.mouseExited(with: event)
+                pointer.exit(content, event: event)
                 try await Task.sleep(for: .milliseconds(750))
                 precondition(panel.frame.width == 180)
                 precondition(number.superview?.layer?.sublayerTransform.m11 == 1 &&
@@ -81,27 +83,27 @@ struct CountdownCheck {
                 try await Task.sleep(for: .milliseconds(350))
                 precondition(number.stringValue == "2")
                 try await saveWindowSnapshot(panel, to: "dist/countdown-rounded-window.png")
-                content.mouseEntered(with: event)
+                pointer.enter(content, event: event)
                 try await Task.sleep(for: .milliseconds(30))
                 let reversingWidth = panel.frame.width
-                content.mouseExited(with: event)
+                pointer.exit(content, event: event)
                 precondition(panel.frame.width == reversingWidth, "Reversing must not jump to an endpoint")
                 try await Task.sleep(for: .milliseconds(30))
-                content.mouseEntered(with: event)
+                pointer.enter(content, event: event)
                 try await Task.sleep(for: .milliseconds(750))
                 precondition(panel.frame.width == 240, "Rapid hover reversals must finish expanded")
                 precondition(countdownView.isHidden, "An old transition must not hide the incoming settings")
                 precondition(systemAudio.state == .on, "Re-entering must retain choices")
-                content.mouseExited(with: event)
+                pointer.exit(content, event: event)
                 let restarted = ContinuousClock.now
                 let selected = await result.value
                 precondition(restarted.duration(to: .now) >= .seconds(3))
-                precondition(selected == RecordingAudioSettings(systemAudio: true, microphone: true))
+                precondition(selected?.audio == RecordingAudioSettings(systemAudio: true, microphone: true))
                 precondition(!panel.isVisible, "HUD must be hidden before capture")
 
                 let cancelled = Task { await countdown.run() }
                 try await Task.sleep(for: .milliseconds(100))
-                content.mouseEntered(with: event)
+                pointer.enter(content, event: event)
                 precondition(systemAudio.state == .off, "Each recording starts with audio off")
                 let cancelButton = descendants(content).compactMap { $0 as? NSButton }
                     .first { $0.accessibilityLabel() == "Cancel recording" }!
@@ -114,7 +116,7 @@ struct CountdownCheck {
 
                 let hiding = Task { await countdown.run() }
                 try await Task.sleep(for: .milliseconds(100))
-                content.mouseExited(with: event)
+                pointer.exit(content, event: event)
                 for _ in 0..<400 {
                     if !panel.isVisible { break }
                     try await Task.sleep(for: .milliseconds(10))
@@ -127,7 +129,8 @@ struct CountdownCheck {
                 try await checkPermission(allowed: false, event: event)
                 try await checkCancelledPermission(event: event)
                 try await checkReducedMotion(event: event)
-                print("Countdown HUD passed: reversible red-segment morph, Cancel capsule alignment, reduced motion, hover/pause, repeated restart, independent audio selection, reset, cancellation, hide delay, and granted/denied/cancelled permission prompts")
+                try await checkDisplayCycling(event: event)
+                print("Countdown HUD passed: reversible red-segment morph, Cancel capsule alignment, reduced motion, hover/pause, repeated restart, independent audio selection, reset, cancellation, hide delay, granted/denied/cancelled permission prompts, and display cycling with pointer handoff")
                 app.terminate(nil)
             } catch {
                 fatalError("Countdown HUD check failed: \(error)")
@@ -140,22 +143,23 @@ struct CountdownCheck {
     @MainActor
     private static func checkReducedMotion(event: NSEvent) async throws {
         var reduced = false
-        let countdown = RecordingCountdown(reduceMotion: { reduced })
+        let pointer = TestPointer()
+        let countdown = RecordingCountdown(reduceMotion: { reduced }, pointerLocation: { pointer.location })
         let result = Task { await countdown.run() }
         try await Task.sleep(for: .milliseconds(100))
         let panel = NSApp.windows.first { $0.isVisible && $0 is NSPanel }!
         let content = panel.contentView!
-        content.mouseExited(with: event)
-        content.mouseEntered(with: event)
+        pointer.exit(content, event: event)
+        pointer.enter(content, event: event)
         try await Task.sleep(for: .milliseconds(60))
         reduced = true
         try await Task.sleep(for: .milliseconds(50))
         precondition(panel.frame.width == 240, "Enabling Reduce Motion during a transition must snap to settings")
         precondition(descendants(content).allSatisfy { $0.contentFilters.isEmpty },
                      "Reduced motion must leave no content blur filters")
-        content.mouseExited(with: event)
+        pointer.exit(content, event: event)
         precondition(panel.frame.width == 180, "Reduce Motion must return to countdown immediately")
-        content.mouseEntered(with: event)
+        pointer.enter(content, event: event)
         precondition(panel.frame.width == 240, "Reduce Motion must open settings immediately")
         countdown.cancel()
         let selected = await result.value
@@ -165,20 +169,21 @@ struct CountdownCheck {
     @MainActor
     private static func checkPermission(allowed: Bool, event: NSEvent) async throws {
         var resolvePermission: CheckedContinuation<Bool, Never>?
+        let pointer = TestPointer()
         let countdown = RecordingCountdown(microphoneAuthorizationStatus: { .notDetermined },
                                            requestMicrophoneAccess: {
             await withCheckedContinuation { resolvePermission = $0 }
-        })
+        }, pointerLocation: { pointer.location })
         let result = Task { await countdown.run() }
         try await Task.sleep(for: .milliseconds(100))
         let panel = NSApp.windows.first { $0.isVisible && $0 is NSPanel }!
         let content = panel.contentView!
-        content.mouseEntered(with: event)
+        pointer.enter(content, event: event)
         let microphone = descendants(content).compactMap { $0 as? NSSwitch }
             .first { $0.accessibilityLabel() == "Microphone" }!
         microphone.state = .on
         microphone.sendAction(microphone.action, to: microphone.target)
-        content.mouseExited(with: event)
+        pointer.exit(content, event: event)
         try await Task.sleep(for: .milliseconds(3_200))
         precondition(panel.isVisible && panel.frame.width == 240, "Permission prompt must hold the controls open")
         precondition(!microphone.isEnabled)
@@ -186,23 +191,24 @@ struct CountdownCheck {
         try await Task.sleep(for: .milliseconds(50))
         precondition(microphone.isEnabled)
         precondition(microphone.state == (allowed ? .on : .off))
-        content.mouseExited(with: event)
+        pointer.exit(content, event: event)
         let selected = await result.value
-        precondition(selected == RecordingAudioSettings(microphone: allowed))
+        precondition(selected?.audio == RecordingAudioSettings(microphone: allowed))
     }
 
     @MainActor
     private static func checkCancelledPermission(event: NSEvent) async throws {
         var resolvePermission: CheckedContinuation<Bool, Never>?
+        let pointer = TestPointer()
         let countdown = RecordingCountdown(microphoneAuthorizationStatus: { .notDetermined },
                                            requestMicrophoneAccess: {
             await withCheckedContinuation { resolvePermission = $0 }
-        })
+        }, pointerLocation: { pointer.location })
         let cancelled = Task { await countdown.run() }
         try await Task.sleep(for: .milliseconds(100))
         let panel = NSApp.windows.first { $0.isVisible && $0 is NSPanel }!
         let content = panel.contentView!
-        content.mouseEntered(with: event)
+        pointer.enter(content, event: event)
         let microphone = descendants(content).compactMap { $0 as? NSSwitch }
             .first { $0.accessibilityLabel() == "Microphone" }!
         microphone.state = .on
@@ -219,6 +225,81 @@ struct CountdownCheck {
         countdown.cancel()
         let nextResult = await next.value
         precondition(nextResult == nil)
+    }
+
+    @MainActor
+    private static func checkDisplayCycling(event: NSEvent) async throws {
+        let frame = NSScreen.screens[0].visibleFrame
+        let width = frame.width / 3
+        let screens = (0..<3).map { index in
+            let bounds = NSRect(x: frame.minX + CGFloat(index) * width, y: frame.minY + CGFloat(index) * 18,
+                                width: width, height: frame.height - 36)
+            return RecordingCountdown.Display(id: CGDirectDisplayID(index + 1), frame: bounds,
+                                               visibleFrame: bounds.insetBy(dx: 10, dy: 16))
+        }
+        var attached = [screens[0]]
+        let pointer = TestPointer()
+        var warpedDisplay: CGDirectDisplayID?
+        let countdown = RecordingCountdown(reduceMotion: { true }, displays: { attached },
+                                           pointerLocation: { pointer.location }, movePointer: { id, point in
+            let frame = screens.first { $0.id == id }!.frame
+            warpedDisplay = id
+            pointer.location = NSPoint(x: frame.minX + point.x, y: frame.maxY - point.y)
+        })
+        let result = Task { await countdown.run() }
+        try await Task.sleep(for: .milliseconds(100))
+        let panel = NSApp.windows.first { $0.isVisible && $0 is NSPanel }!
+        let content = panel.contentView!
+        let button = descendants(content).compactMap { $0 as? NSButton }
+            .first { $0.accessibilityLabel() == "Move to next display" }!
+        pointer.enter(content, event: event)
+        precondition(button.isHidden, "A single display must have no cycle button")
+        attached = screens
+        NotificationCenter.default.post(name: NSApplication.didChangeScreenParametersNotification, object: NSApp)
+        precondition(!button.isHidden && button.image != nil)
+        saveSnapshot(content, to: "dist/countdown-display-options.png")
+        let audio = descendants(content).compactMap { $0 as? NSSwitch }
+            .first { $0.accessibilityLabel() == "Mac audio" }!
+        audio.state = .on
+        audio.sendAction(audio.action, to: audio.target)
+
+        for screen in [screens[1], screens[2], screens[0], screens[1]] {
+            button.performClick(nil)
+            precondition(warpedDisplay == screen.id && abs(panel.frame.midX - screen.visibleFrame.midX) < 1)
+            let buttonFrame = panel.convertToScreen(button.convert(button.bounds, to: nil))
+            precondition(buttonFrame.contains(pointer.location), "The pointer must land on the cycle button")
+            content.mouseExited(with: event)
+            precondition(panel.frame.width == 240, "An exit from the old location must leave the HUD paused")
+        }
+
+        attached = [screens[0], screens[2]]
+        NotificationCenter.default.post(name: NSApplication.didChangeScreenParametersNotification, object: NSApp)
+        precondition(abs(panel.frame.midX - screens[0].visibleFrame.midX) < 1 && warpedDisplay == screens[1].id,
+                     "Disconnecting the selected display must return the HUD without moving the pointer")
+        pointer.enter(content, event: event)
+        button.performClick(nil)
+        precondition(warpedDisplay == screens[2].id)
+        pointer.exit(content, event: event)
+        let selected = await result.value
+        precondition(selected?.displayID == screens[2].id && selected?.audio.systemAudio == true,
+                     "The countdown must return the chosen display and preserve audio options")
+    }
+
+    @MainActor
+    private final class TestPointer {
+        var location = NSPoint(x: -100_000, y: -100_000)
+
+        func enter(_ view: NSView, event: NSEvent) {
+            let frame = view.window!.frame
+            location = NSPoint(x: frame.midX, y: frame.midY)
+            view.mouseEntered(with: event)
+        }
+
+        func exit(_ view: NSView, event: NSEvent) {
+            let frame = view.window!.frame
+            location = NSPoint(x: frame.minX - 40, y: frame.midY)
+            view.mouseExited(with: event)
+        }
     }
 
     @MainActor
