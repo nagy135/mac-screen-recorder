@@ -1,0 +1,15 @@
+{
+  "originHash" : "c9561408e8f4a685a8b8966b104546695594960eeb4459e4365908751c05ba7a",
+  "pins" : [
+    {
+      "identity" : "swift-mp3",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/mierau/swift-mp3.git",
+      "state" : {
+        "revision" : "a42088ffed27fa40b6635db4913d2fac1a9614ae",
+        "version" : "1.0.0"
+      }
+    }
+  ],
+  "version" : 3
+}

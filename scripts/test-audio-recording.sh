@@ -2,12 +2,13 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-swift build
-binary_directory="$(swift build --show-bin-path)"
+# Exercise the same optimized live encoder as the installed app.
+swift build -c release
+binary_directory="$(swift build -c release --show-bin-path)"
 if [ -f "$binary_directory/RecorderCore.o" ]; then
-    core_objects=("$binary_directory/RecorderCore.o")
+    core_objects=("$binary_directory"/{RecorderCore,AudioRecording,SwiftMP3}.o)
 else
-    core_objects=("$binary_directory/RecorderCore.build/"*.o)
+    core_objects=("$binary_directory"/{RecorderCore,AudioRecording,SwiftMP3}.build/*.o)
 fi
 mkdir -p dist
 xcrun swiftc -parse-as-library -I "$binary_directory" -I "$binary_directory/Modules" \

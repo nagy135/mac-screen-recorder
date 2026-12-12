@@ -66,7 +66,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func requestStop(_ action: GlobalShortcut.Action) {
         // The first stop request determines the destination, even if more keys
-        // arrive while the MP4 is being finalized.
+        // arrive while the file is being finalized.
         guard completionAction == nil, !recorder.isFinished else { return }
         completionAction = action
         countdown.cancel()
@@ -77,7 +77,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         shortcut?.unregister()
         if let url {
             NSLog("Saved recording: %@", url.path)
-            if completionAction == .trim {
+            if completionAction == .trim, recorder.format == .mp4 {
                 do {
                     try await VideoEditorLauncher.open(url)
                 } catch {
@@ -105,7 +105,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             text = "Starting recording — click, ⌘⌥⇧S or ⌘⌥⇧T to cancel"
         case .recording:
             color = .systemRed
-            text = "Recording — click or ⌘⌥⇧S to save; ⌘⌥⇧T to edit the video"
+            text = recorder.format == .mp3
+                ? "Recording audio — click, ⌘⌥⇧S or ⌘⌥⇧T to save MP3"
+                : "Recording — click or ⌘⌥⇧S to save; ⌘⌥⇧T to edit the video"
             if (CommandLine.arguments.contains("--smoke-test") || CommandLine.arguments.contains("--smoke-test-trim")), !smokeTestScheduled {
                 smokeTestScheduled = true
                 Task {
@@ -115,7 +117,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         case .stopping:
             color = .systemOrange
-            text = "Saving MP4…"
+            text = recorder.format == .mp3 ? "Saving MP3…" : "Saving MP4…"
         case .finished:
             color = .systemGreen
             text = "Recording saved"
@@ -138,7 +140,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func showError(_ error: Error) {
         NSLog("Recording error: %@", error.localizedDescription)
         let alert = NSAlert()
-        alert.messageText = "Could not record the screen"
+        alert.messageText = "Could not complete the recording"
         alert.informativeText = error.localizedDescription
         alert.alertStyle = .warning
         if let recordingError = error as? RecordingError, case .permission = recordingError {

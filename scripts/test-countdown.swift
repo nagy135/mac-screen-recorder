@@ -69,16 +69,35 @@ struct CountdownCheck {
                 let switches = descendants(content).compactMap { $0 as? NSSwitch }
                 let systemAudio = switches.first { $0.accessibilityLabel() == "Mac audio" }!
                 let microphone = switches.first { $0.accessibilityLabel() == "Microphone" }!
+                let disableVideo = switches.first { $0.accessibilityLabel() == "Disable video" }!
                 precondition(systemAudio.state == .off && microphone.state == .off)
+                precondition(disableVideo.isHiddenOrHasHiddenAncestor && disableVideo.state == .off)
                 systemAudio.state = .on
                 systemAudio.sendAction(systemAudio.action, to: systemAudio.target)
-                microphone.state = .on
-                microphone.sendAction(microphone.action, to: microphone.target)
+                precondition(!disableVideo.isHiddenOrHasHiddenAncestor && disableVideo.state == .off)
+                disableVideo.state = .on
+                disableVideo.sendAction(disableVideo.action, to: disableVideo.target)
                 systemAudio.state = .off
                 systemAudio.sendAction(systemAudio.action, to: systemAudio.target)
+                precondition(disableVideo.isHiddenOrHasHiddenAncestor && disableVideo.state == .off)
+                microphone.state = .on
+                microphone.sendAction(microphone.action, to: microphone.target)
+                precondition(!disableVideo.isHiddenOrHasHiddenAncestor && disableVideo.state == .off)
+                let micFrame = content.convert(microphone.bounds, from: microphone)
+                let videoFrame = content.convert(disableVideo.bounds, from: disableVideo)
+                precondition(videoFrame.maxY < micFrame.minY && videoFrame.minX == micFrame.minX)
+                precondition(content.hitTest(NSPoint(x: videoFrame.midX, y: videoFrame.midY)) === disableVideo)
+                disableVideo.state = .on
+                disableVideo.sendAction(disableVideo.action, to: disableVideo.target)
                 precondition(microphone.state == .on, "Audio choices must be independent")
                 systemAudio.state = .on
                 systemAudio.sendAction(systemAudio.action, to: systemAudio.target)
+                precondition(disableVideo.state == .on)
+                microphone.state = .off
+                microphone.sendAction(microphone.action, to: microphone.target)
+                precondition(disableVideo.state == .on && !disableVideo.isHiddenOrHasHiddenAncestor)
+                microphone.state = .on
+                microphone.sendAction(microphone.action, to: microphone.target)
                 saveSnapshot(content, to: "dist/countdown-audio-options.png")
                 try await saveWindowSnapshot(panel, to: "dist/countdown-audio-window.png")
                 try await Task.sleep(for: .milliseconds(3_200))
@@ -110,12 +129,14 @@ struct CountdownCheck {
                 let selected = await result.value
                 precondition(restarted.duration(to: .now) >= .seconds(3))
                 precondition(selected?.audio == RecordingAudioSettings(systemAudio: true, microphone: true))
+                precondition(selected?.format == .mp3)
                 precondition(!panel.isVisible, "HUD must be hidden before capture")
 
                 let cancelled = Task { await countdown.run() }
                 try await Task.sleep(for: .milliseconds(100))
                 pointer.enter(content, event: event)
                 precondition(systemAudio.state == .off, "Each recording starts with audio off")
+                precondition(disableVideo.state == .off && disableVideo.isHiddenOrHasHiddenAncestor)
                 let cancelButton = descendants(content).compactMap { $0 as? NSButton }
                     .first { $0.accessibilityLabel() == "Cancel recording" }!
                 cancelButton.performClick(nil)
@@ -142,7 +163,7 @@ struct CountdownCheck {
                 try await checkReducedMotion(event: event)
                 try await checkAdvanced(event: event)
                 try await checkDisplayCycling(event: event)
-                print("Countdown HUD passed: red-segment morph, stable Settings hover/reversal, folded carets, folder selection/cancel/reset, paused and cancelled dialogs, reduced motion, audio selection, countdown reset, cancellation, permission prompts, and display cycling with pointer handoff")
+                print("Countdown HUD passed: red-segment morph, stable Settings hover/reversal, folded carets, folder selection/cancel/reset, paused and cancelled dialogs, reduced motion, audio selection and MP3 mode, countdown reset, cancellation, permission prompts, and display cycling with pointer handoff")
                 app.terminate(nil)
             } catch {
                 fatalError("Countdown HUD check failed: \(error)")
@@ -368,9 +389,13 @@ struct CountdownCheck {
         try await Task.sleep(for: .milliseconds(50))
         precondition(microphone.isEnabled)
         precondition(microphone.state == (allowed ? .on : .off))
+        let video = descendants(content).compactMap { $0 as? NSSwitch }
+            .first { $0.accessibilityLabel() == "Disable video" }!
+        precondition(video.superview?.isHidden == !allowed && video.state == .off)
         pointer.exit(content, event: event)
         let selected = await result.value
         precondition(selected?.audio == RecordingAudioSettings(microphone: allowed))
+        precondition(selected?.format == .mp4)
     }
 
     @MainActor

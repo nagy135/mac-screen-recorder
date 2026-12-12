@@ -45,12 +45,15 @@ final class RecordingCountdown: NSObject {
     private let cancelButton = NSButton()
     private let systemAudioSwitch = NSSwitch()
     private let microphoneSwitch = NSSwitch()
+    private let disableVideoSwitch = NSSwitch()
     private let settingsButton = NSButton()
     private var steps: [NSView] = []
     private var audioRows: [NSView] = []
     private var shortcutHints: [NSView] = []
     private var state = CountdownState()
-    private var audio = RecordingAudioSettings()
+    private var audio = RecordingAudioSettings() {
+        didSet { updateVideoOption() }
+    }
     private var timer: Task<Void, Never>?
     private var continuation: CheckedContinuation<RecordingSelection?, Never>?
     private var displayID: CGDirectDisplayID = kCGNullDirectDisplay
@@ -206,8 +209,12 @@ final class RecordingCountdown: NSObject {
                     action: #selector(systemAudioChanged))
         addAudioRow("Microphone", symbol: "mic", y: 71, control: microphoneSwitch,
                     action: #selector(microphoneChanged))
-        addShortcutHint(action: .save, x: 12, width: 88)
-        addShortcutHint(action: .trim, x: 112, width: 116)
+        addAudioRow("Disable video", symbol: "video.slash", y: 35, control: disableVideoSwitch,
+                    action: #selector(updateVideoOption))
+        disableVideoSwitch.toolTip = "Save audio only as an MP3"
+        addLabel("MP3", to: audioRows[2], frame: NSRect(x: 122, y: 7, width: 32, height: 16), size: 10)
+        addShortcutHint(action: .save, width: 88)
+        addShortcutHint(action: .trim, width: 116)
         settingsButton.frame = NSRect(x: 137, y: 5, width: 18, height: 20)
         settingsButton.image = NSImage(systemSymbolName: "exclamationmark.circle", accessibilityDescription: nil)
         settingsButton.isBordered = false
@@ -346,7 +353,8 @@ final class RecordingCountdown: NSObject {
                 try await Task.sleep(for: .milliseconds(150))
                 try Task.checkCancellation()
                 StartupTiming.mark("countdown_complete")
-                finish(RecordingSelection(displayID: displayID, audio: audio))
+                finish(RecordingSelection(displayID: displayID, audio: audio,
+                                          disableVideo: disableVideoSwitch.state == .on))
             } catch {
                 // Hover, cancellation, and permission changes invalidate this timer.
             }
@@ -481,12 +489,9 @@ final class RecordingCountdown: NSObject {
         )
         for (index, row) in audioRows.enumerated() {
             row.alphaValue = smoothstep(index == 0 ? 0.44 : 0.53, index == 0 ? 0.91 : 0.98, progress)
-            row.setFrameOrigin(NSPoint(x: 20, y: (index == 0 ? 107 : 71) - (index == 0 ? 7 : 9) * (1 - progress)))
+            row.setFrameOrigin(NSPoint(x: 20, y: 107 - 36 * Double(index) - (index == 0 ? 7 : 9) * (1 - progress)))
         }
-        for hint in shortcutHints {
-            hint.alphaValue = smoothstep(0.61, 1, progress)
-            hint.setFrameOrigin(NSPoint(x: hint.frame.minX, y: 21 - 5 * (1 - progress)))
-        }
+        layoutShortcutHints(progress: progress)
         let revealedHeight = bodyOffset - aligned(40 * progress)
         advancedView.frame = NSRect(x: 0, y: 0, width: 240, height: 40 + revealedHeight)
         advancedView.alphaValue = smoothstep(0.61, 1, progress)
@@ -682,6 +687,25 @@ final class RecordingCountdown: NSObject {
         return picker
     }
 
+    @objc private func updateVideoOption() {
+        audioRows[2].isHidden = !audio.hasAudio
+        if !audio.hasAudio { disableVideoSwitch.state = .off }
+        let audioOnly = disableVideoSwitch.state == .on
+        startingLabel.stringValue = audioOnly ? "Starting audio (MP3)" : "Starting recording"
+        layoutShortcutHints(progress: transitionProgress)
+    }
+
+    private func layoutShortcutHints(progress: Double) {
+        let audioOnly = disableVideoSwitch.state == .on
+        shortcutHints[1].isHidden = audioOnly
+        let y = (audio.hasAudio ? 9.0 : 21.0) - 5 * (1 - progress)
+        for (index, hint) in shortcutHints.enumerated() {
+            hint.alphaValue = smoothstep(0.61, 1, progress)
+            let x = index == 0 ? (audioOnly ? 76.0 : 12.0) : 112.0
+            hint.setFrameOrigin(NSPoint(x: x, y: y))
+        }
+    }
+
     @objc private func systemAudioChanged() {
         audio.systemAudio = systemAudioSwitch.state == .on
     }
@@ -763,8 +787,8 @@ final class RecordingCountdown: NSObject {
         row.addSubview(control)
     }
 
-    private func addShortcutHint(action: GlobalShortcut.Action, x: CGFloat, width: CGFloat) {
-        let group = NSView(frame: NSRect(x: x, y: 21, width: width, height: 20))
+    private func addShortcutHint(action: GlobalShortcut.Action, width: CGFloat) {
+        let group = NSView(frame: NSRect(x: 0, y: 0, width: width, height: 20))
         let title = action == .save ? "Stop and save" : "Stop and trim"
         group.toolTip = "\(title) (\(action.label)); cancels during countdown"
         let destination = action == .save ? "Finder" : "Video Editor"
