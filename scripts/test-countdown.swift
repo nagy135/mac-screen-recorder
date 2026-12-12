@@ -436,6 +436,17 @@ struct CountdownCheck {
         precondition(nextResult == nil)
     }
 
+    private final class TrackpadEvent: NSEvent {
+        var anchor = CGPoint.zero
+        var amount: CGFloat = 0
+        var pan = CGPoint.zero
+        override var magnification: CGFloat { amount }
+        override var locationInWindow: NSPoint { anchor }
+        override var scrollingDeltaX: CGFloat { pan.x }
+        override var scrollingDeltaY: CGFloat { pan.y }
+        override var hasPreciseScrollingDeltas: Bool { true }
+    }
+
     @MainActor
     private static func checkArea(event: NSEvent) async throws {
         let pointer = TestPointer()
@@ -443,8 +454,17 @@ struct CountdownCheck {
                                                  visibleFrame: NSRect(x: 80, y: 90, width: 800, height: 580), scale: 2)
         var attached = [display]
         var reduced = false
-        let countdown = RecordingCountdown(reduceMotion: { reduced }, displays: { attached },
-                                           pointerLocation: { pointer.location })
+        let countdown = RecordingCountdown(microphoneAuthorizationStatus: { .authorized },
+                                           reduceMotion: { reduced }, displays: { attached }, areaPreview: { screen in
+            precondition(screen.id == display.id)
+            return NSImage(size: screen.frame.size, flipped: true) { bounds in
+                NSColor.systemTeal.setFill()
+                bounds.fill()
+                NSColor.systemOrange.setFill()
+                CGRect(x: 220, y: 140, width: 480, height: 270).fill()
+                return true
+            }
+        }, pointerLocation: { pointer.location })
         let task = Task { await countdown.run() }
         try await Task.sleep(for: .milliseconds(100))
         let panel = NSApp.windows.first { $0.isVisible && $0 is NSPanel }!
@@ -466,12 +486,22 @@ struct CountdownCheck {
         precondition(!button.isHidden && button.image != nil)
         button.performClick(nil)
         pointer.exit(content, event: event)
-        let picker = NSApp.windows.compactMap { $0 as? RecordingAreaPanel }.first { $0.isVisible }!
-        let view = picker.contentView!
+        func editor() -> RecordingAreaPanel {
+            NSApp.windows.compactMap { $0 as? RecordingAreaPanel }.first { $0.isVisible }!
+        }
+        var picker = editor()
+        var view: NSView { picker.contentView! }
         precondition(!panel.isVisible && picker.frame == display.frame)
         let buttons = descendants(view).compactMap { $0 as? NSButton }
         let popup = buttons.compactMap { $0 as? NSPopUpButton }.first!
-        let record = buttons.first { $0.title == "Record" }!
+        var apply: NSButton { descendants(view).compactMap { $0 as? NSButton }.first { $0.title == "Apply" }! }
+        let neutral = button.layer!.backgroundColor!
+        let gesture = TrackpadEvent()
+        func pinch(_ amount: CGFloat, at point: CGPoint) {
+            gesture.anchor = view.convert(point, to: nil)
+            gesture.amount = amount
+            view.magnify(with: gesture)
+        }
         func drag(_ x: CGFloat, _ y: CGFloat, to endX: CGFloat, _ endY: CGFloat) {
             for type in [NSEvent.EventType.leftMouseDown, .leftMouseDragged, .leftMouseUp] {
                 let p = type == .leftMouseDown ? CGPoint(x: x, y: y) : CGPoint(x: endX, y: endY)
@@ -485,7 +515,7 @@ struct CountdownCheck {
             popup.selectItem(withTitle: ratio.rawValue)
             popup.sendAction(popup.action, to: popup.target)
         }
-        precondition(record.isHiddenOrHasHiddenAncestor)
+        precondition(apply.isHiddenOrHasHiddenAncestor)
         drag(130, 100, to: 134, 101)
         precondition(picker.area == nil)
         drag(100, 120, to: 680, 440)
@@ -498,7 +528,7 @@ struct CountdownCheck {
         drag(50, 50, to: 52, 52)
         drag(680, 440, to: 100, 120)
         precondition(picker.area?.rect == CGRect(x: 100, y: 120, width: 580, height: 320))
-        precondition(!record.isHiddenOrHasHiddenAncestor)
+        precondition(!apply.isHiddenOrHasHiddenAncestor)
         fit(.square)
         try await Task.sleep(for: .milliseconds(450))
         precondition(picker.area?.rect == CGRect(x: 100, y: 120, width: 320, height: 320))
@@ -512,25 +542,102 @@ struct CountdownCheck {
         let expected = CGRect(x: 220, y: 140, width: 480, height: 270)
         precondition(picker.area?.rect == expected)
         saveSnapshot(view, to: "dist/countdown-area.png")
-        record.performClick(nil)
-        precondition(record.isHiddenOrHasHiddenAncestor)
+        apply.performClick(nil)
+        precondition(!picker.isVisible && panel.isVisible && panel.frame.width == 180)
+        let number = descendants(content).compactMap { $0 as? NSTextField }
+            .first { $0.accessibilityLabel() == "Recording countdown" }!
+        precondition(number.stringValue == "3")
+        pointer.enter(content, event: event)
+        precondition(button.layer?.backgroundColor == NSColor.systemYellow.cgColor)
+        precondition(audio.state == .on)
+        let mic = switches.first { $0.accessibilityLabel() == "Microphone" }!
+        mic.state = .on
+        mic.sendAction(mic.action, to: mic.target)
+        disable.state = .on
+        disable.sendAction(disable.action, to: disable.target)
+        precondition(button.isHidden)
+        disable.state = .off
+        disable.sendAction(disable.action, to: disable.target)
+        precondition(!button.isHidden && button.layer?.backgroundColor != neutral)
+        saveSnapshot(content, to: "dist/countdown-cropped.png")
+        try await Task.sleep(for: .milliseconds(3200))
+        precondition(panel.isVisible, "Hover must pause the normal countdown with a crop")
+        button.performClick(nil)
+        picker = editor()
+        precondition(picker.area?.rect == expected && picker.area?.ratio == .landscape)
+        pinch(1, at: expected.origin)
+        try await Task.sleep(for: .milliseconds(100))
+        precondition(picker.area?.rect == expected, "Pinching must leave the capture rect unchanged")
+        saveSnapshot(view, to: "dist/countdown-zoom.png")
+        drag(220, 140, to: 221, 141)
+        precondition(picker.area?.rect == CGRect(x: 220.5, y: 140.5, width: 479.5, height: 269.5),
+                     "A one-point drag at 2× zoom should move the corner one Retina pixel")
+        gesture.pan = CGPoint(x: -2000, y: -2000)
+        view.scrollWheel(with: gesture)
+        drag(600, 240, to: 603, 243)
+        let edited = CGRect(x: 220.5, y: 140.5, width: 481, height: 271)
+        precondition(picker.area?.rect == edited, "Panning must stop at the display edges")
+        apply.performClick(nil)
+        precondition(panel.isVisible && panel.frame.width == 240, "Returning under the pointer must stay paused")
+        pointer.exit(content, event: event)
+        let selected = await task.value
+        precondition(selected?.area?.rect == edited && selected?.displayID == 42)
+        precondition(selected?.audio == RecordingAudioSettings(systemAudio: true, microphone: true))
+        precondition(selected?.format == .mp4 && !picker.isVisible)
+
+        let cleared = Task { await countdown.run() }
+        try await Task.sleep(for: .milliseconds(100))
+        pointer.enter(content, event: event)
+        precondition(button.layer?.backgroundColor == neutral)
+        audio.state = .on
+        audio.sendAction(audio.action, to: audio.target)
+        button.performClick(nil)
+        picker = editor()
+        precondition(picker.area == nil)
+        pinch(1, at: .zero)
+        try await Task.sleep(for: .milliseconds(100))
+        drag(200, 200, to: 224, 224)
+        precondition(picker.area == nil, "Minimum size must be evaluated in display points")
+        drag(200, 200, to: 600, 400)
+        pinch(-0.75, at: .zero)
+        drag(300, 200, to: 310, 210)
+        precondition(picker.area?.rect == CGRect(x: 100, y: 100, width: 210, height: 110))
+        apply.performClick(nil)
+        button.performClick(nil)
+        picker = editor()
+        let clear = descendants(view).compactMap { $0 as? NSButton }
+            .first { $0.accessibilityLabel() == "Clear recording area" }!
+        clear.performClick(nil)
+        precondition(!picker.isVisible && panel.isVisible && button.layer?.backgroundColor == neutral)
+        button.performClick(nil)
+        picker = editor()
+        precondition(picker.area == nil)
         picker.sendEvent(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
                                         timestamp: 0, windowNumber: picker.windowNumber, context: nil,
                                         characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}",
                                         isARepeat: false, keyCode: 53)!)
-        precondition(!record.isHiddenOrHasHiddenAncestor && picker.area?.rect == expected)
-        try await Task.sleep(for: .milliseconds(3200))
-        precondition(picker.isVisible, "Esc must pause the countdown until Record is clicked again")
-        record.performClick(nil)
-        let selected = await task.value
-        precondition(selected?.area?.rect == expected && selected?.displayID == 42)
-        precondition(selected?.audio.systemAudio == true && selected?.format == .mp4)
-        precondition(!picker.isVisible)
+        precondition(panel.isVisible && audio.state == .on)
+        pointer.exit(content, event: event)
+        let full = await cleared.value
+        precondition(full?.displayID == 42 && full?.area == nil && full?.audio.systemAudio == true)
 
+        let interrupted = Task { await countdown.run() }
+        try await Task.sleep(for: .milliseconds(100))
+        pointer.enter(content, event: event)
+        button.performClick(nil)
+        attached = []
+        NotificationCenter.default.post(name: NSApplication.didChangeScreenParametersNotification, object: NSApp)
+        let interruptedResult = await interrupted.value
+        precondition(interruptedResult == nil, "Removing a display must cancel its open editor")
+
+        attached = [display]
         let disconnected = Task { await countdown.run() }
         try await Task.sleep(for: .milliseconds(100))
         pointer.enter(content, event: event)
         button.performClick(nil)
+        picker = editor()
+        drag(100, 120, to: 680, 440)
+        apply.performClick(nil)
         attached = []
         NotificationCenter.default.post(name: NSApplication.didChangeScreenParametersNotification, object: NSApp)
         let result = await disconnected.value

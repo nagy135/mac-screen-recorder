@@ -1,5 +1,6 @@
 import AppKit
 import RecorderCore
+import ScreenCaptureKit
 
 /// The panel takes keyboard focus only during area selection, so Escape works without
 /// installing a global event tap or asking for Accessibility permission.
@@ -7,14 +8,33 @@ import RecorderCore
 final class RecordingAreaPanel: NSPanel {
     let display: RecordingCountdown.Display
     private let canvas: RecordingAreaView
-    var onCancel: (() -> Void)?
-    var onCountdown: ((Bool) -> Void)?
+    var onFinish: ((RecordingArea?) -> Void)?
     var area: RecordingArea? { canvas.area }
     override var canBecomeKey: Bool { true }
 
-    init(display: RecordingCountdown.Display, reduceMotion: @escaping () -> Bool) {
+    // Only the magnified view needs a still image. Exclude our own overlay and cursor.
+    static func capturePreview(_ display: RecordingCountdown.Display) async throws -> NSImage {
+        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        let pid = ProcessInfo.processInfo.processIdentifier
+        guard let screen = content.displays.first(where: { $0.displayID == display.id }),
+              let app = content.applications.first(where: { $0.processID == pid }) else {
+            throw CocoaError(.fileReadUnknown)
+        }
+        let filter = SCContentFilter(display: screen, excludingApplications: [app], exceptingWindows: [])
+        filter.includeMenuBar = true
+        let config = SCStreamConfiguration()
+        config.width = Int(display.frame.width * display.scale)
+        config.height = Int(display.frame.height * display.scale)
+        config.showsCursor = false
+        let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+        return NSImage(cgImage: image, size: display.frame.size)
+    }
+
+    init(display: RecordingCountdown.Display, area: RecordingArea?, reduceMotion: @escaping () -> Bool,
+         preview: @escaping (RecordingCountdown.Display) async throws -> NSImage) {
         self.display = display
-        canvas = RecordingAreaView(size: display.frame.size, scale: display.scale, reduceMotion: reduceMotion)
+        canvas = RecordingAreaView(size: display.frame.size, scale: display.scale, area: area,
+                                   reduceMotion: reduceMotion, preview: { try await preview(display) })
         super.init(contentRect: display.frame, styleMask: [.borderless, .nonactivatingPanel],
                    backing: .buffered, defer: false)
         backgroundColor = .clear
@@ -26,20 +46,10 @@ final class RecordingAreaPanel: NSPanel {
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
         contentView = canvas
         setAccessibilityLabel("Select recording area")
-        canvas.onRecord = { [weak self] in self?.onCountdown?(true) }
-        canvas.onCancel = { [weak self] in self?.onCancel?() }
+        canvas.onFinish = { [weak self] area in self?.onFinish?(area) }
     }
 
-    func showCountdown(_ seconds: Int) { canvas.countdown = seconds }
-
-    override func cancelOperation(_ sender: Any?) {
-        if canvas.countdown != nil {
-            canvas.countdown = nil
-            onCountdown?(false)
-        } else {
-            onCancel?()
-        }
-    }
+    override func cancelOperation(_ sender: Any?) { onFinish?(nil) }
 
     override func sendEvent(_ event: NSEvent) {
         if event.type == .keyDown && event.keyCode == 53 {
@@ -50,25 +60,31 @@ final class RecordingAreaPanel: NSPanel {
     }
 }
 
-@MainActor
-private final class RecordButton: NSButton {
-    // Keep the fill red against the translucent HUD, even when the panel becomes key.
-    override var allowsVibrancy: Bool { false }
+/// The crop always stays in display points. Only the preview and overlay geometry are projected.
+private struct AreaViewport {
+    var zoom: CGFloat = 1
+    var offset = CGPoint.zero
 
-    override func draw(_ dirtyRect: NSRect) {
-        let attributes: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: 15, weight: .semibold), .foregroundColor: NSColor.white
-        ]
-        let size = (title as NSString).size(withAttributes: attributes)
-        let dot: CGFloat = 10
-        let gap: CGFloat = 8
-        let left = bounds.midX - (dot + gap + size.width) / 2
-        (isHighlighted ? NSColor(srgbRed: 0.84, green: 0.18, blue: 0.2, alpha: 1) : .systemRed).setFill()
-        NSBezierPath(roundedRect: bounds, xRadius: 11, yRadius: 11).fill()
-        NSColor.white.setFill()
-        NSBezierPath(ovalIn: NSRect(x: left, y: bounds.midY - dot / 2, width: dot, height: dot)).fill()
-        (title as NSString).draw(at: CGPoint(x: left + dot + gap, y: bounds.midY - size.height / 2),
-                                 withAttributes: attributes)
+    var transform: CGAffineTransform {
+        CGAffineTransform(a: zoom, b: 0, c: 0, d: zoom, tx: offset.x, ty: offset.y)
+    }
+
+    mutating func magnify(by delta: CGFloat, at anchor: CGPoint, in bounds: CGRect) {
+        let point = anchor.applying(transform.inverted())
+        zoom = min(16, max(1, zoom * (1 + delta)))
+        offset = CGPoint(x: anchor.x - point.x * zoom, y: anchor.y - point.y * zoom)
+        clamp(in: bounds)
+    }
+
+    mutating func pan(by delta: CGPoint, in bounds: CGRect) {
+        offset.x += delta.x
+        offset.y += delta.y
+        clamp(in: bounds)
+    }
+
+    private mutating func clamp(in bounds: CGRect) {
+        offset.x = min(0, max(bounds.width * (1 - zoom), offset.x))
+        offset.y = min(0, max(bounds.height * (1 - zoom), offset.y))
     }
 }
 
@@ -82,13 +98,17 @@ private final class RecordingAreaView: NSView {
         let handle: Handle?
     }
 
-    var onRecord: (() -> Void)?
-    var onCancel: (() -> Void)?
+    var onFinish: ((RecordingArea?) -> Void)?
     private(set) var area: RecordingArea?
-    var countdown: Int? { didSet { refresh() } }
     override var isFlipped: Bool { true }
 
     private let scale: CGFloat
+    private let preview: () async throws -> NSImage
+    private var image: NSImage?
+    private var loadingPreview = false
+    private var previewFailed = false
+    private var viewport = AreaViewport()
+    private var transform: CGAffineTransform { image == nil ? .identity : viewport.transform }
     private let reduceMotion: () -> Bool
     private let toolbar = NSVisualEffectView(frame: NSRect(x: 0, y: 0, width: 414, height: 56))
     private let ratioButton = NSPopUpButton(frame: NSRect(x: 62, y: 10, width: 112, height: 36))
@@ -97,11 +117,14 @@ private final class RecordingAreaView: NSView {
     private var animation: Timer?
     private var animatedRect: CGRect?
     private var previousRect: CGRect?
-    private var rect: CGRect? { animatedRect ?? area?.rect }
+    private var rect: CGRect? { (animatedRect ?? area?.rect)?.applying(transform) }
     private var drawing: Bool { drag != nil && drag?.original == nil }
     private let minimum: CGFloat = 18
 
-    init(size: CGSize, scale: CGFloat, reduceMotion: @escaping () -> Bool) {
+    init(size: CGSize, scale: CGFloat, area: RecordingArea?, reduceMotion: @escaping () -> Bool,
+         preview: @escaping () async throws -> NSImage) {
+        self.area = area
+        self.preview = preview
         self.scale = scale
         self.reduceMotion = reduceMotion
         super.init(frame: CGRect(origin: .zero, size: size))
@@ -120,8 +143,8 @@ private final class RecordingAreaView: NSView {
         cancel.frame = NSRect(x: 8, y: 8, width: 36, height: 40)
         cancel.isBordered = false
         cancel.contentTintColor = .white
-        cancel.toolTip = "Cancel recording (Esc)"
-        cancel.setAccessibilityLabel("Cancel recording")
+        cancel.toolTip = "Clear area and return to countdown (Esc)"
+        cancel.setAccessibilityLabel("Clear recording area")
         toolbar.addSubview(cancel)
         let separator = NSBox(frame: NSRect(x: 48, y: 14, width: 1, height: 28))
         separator.boxType = .separator
@@ -152,24 +175,24 @@ private final class RecordingAreaView: NSView {
         sizeLabel.font = .monospacedDigitSystemFont(ofSize: 14, weight: .medium)
         toolbar.addSubview(sizeLabel)
 
-        let record = RecordButton(title: "Record", target: self, action: #selector(recordSelection))
-        record.frame = NSRect(x: 298, y: 10, width: 105, height: 36)
-        record.isBordered = false
-        record.wantsLayer = true
-        record.keyEquivalent = "\r"
-        toolbar.addSubview(record)
-        toolbar.isHidden = true
+        let apply = NSButton(title: "Apply", target: self, action: #selector(applySelection))
+        apply.frame = NSRect(x: 298, y: 10, width: 105, height: 36)
+        apply.bezelStyle = .rounded
+        apply.controlSize = .large
+        apply.keyEquivalent = "\r"
+        toolbar.addSubview(apply)
+        refresh()
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    @objc private func recordSelection() {
-        guard area != nil, drag == nil, countdown == nil else { return }
+    @objc private func applySelection() {
+        guard let area, drag == nil else { return }
         finishAnimation()
-        onRecord?()
+        onFinish?(area)
     }
 
-    @objc private func cancelSelection() { onCancel?() }
+    @objc private func cancelSelection() { onFinish?(nil) }
 
     @objc private func fitRatio() {
         guard let area, let ratio = Ratio(rawValue: ratioButton.titleOfSelectedItem ?? "") else { return }
@@ -213,15 +236,15 @@ private final class RecordingAreaView: NSView {
     private func refresh() {
         needsDisplay = true
         window?.invalidateCursorRects(for: self)
-        toolbar.isHidden = area == nil || drawing || countdown != nil
+        toolbar.isHidden = area == nil || drawing
         guard !toolbar.isHidden, let rect, let area else { return }
         let width = toolbar.frame.width, height = toolbar.frame.height
         let x = min(max(8, rect.midX - width / 2), bounds.width - width - 8)
         let below = rect.maxY + 17
         let above = rect.minY - height - 17
-        let y = below + height <= bounds.height - 8 ? below :
-            (above >= 8 ? above : rect.maxY - height - 17)
-        toolbar.setFrameOrigin(CGPoint(x: x.rounded(), y: y.rounded()))
+        let bottom = bounds.height - height - 8
+        let y = below <= bottom ? below : (above >= 8 ? above : rect.maxY - height - 17)
+        toolbar.setFrameOrigin(CGPoint(x: x.rounded(), y: min(bottom, max(8, y.rounded()))))
         sizeLabel.stringValue = sizeText
         ratioButton.selectItem(withTitle: area.ratio.rawValue)
         for (index, ratio) in Ratio.allCases.enumerated() {
@@ -243,11 +266,12 @@ private final class RecordingAreaView: NSView {
     }
 
     override func resetCursorRects() {
-        guard countdown == nil else { return }
         addCursorRect(bounds, cursor: .crosshair)
         guard let rect, !drawing else { return }
-        addCursorRect(rect, cursor: drag == nil ? .openHand : .closedHand)
-        for (handle, center) in handles {
+        if rect.intersects(bounds) {
+            addCursorRect(rect.intersection(bounds), cursor: drag == nil ? .openHand : .closedHand)
+        }
+        for (handle, center) in handles where hitBox(center).intersects(bounds) {
             addCursorRect(hitBox(center), cursor: .frameResize(position: handle, directions: .all))
         }
         addCursorRect(toolbar.frame, cursor: .arrow)
@@ -255,18 +279,50 @@ private final class RecordingAreaView: NSView {
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
-    private func point(_ event: NSEvent) -> CGPoint {
-        let p = convert(event.locationInWindow, from: nil)
-        return CGPoint(x: min(max(0, p.x.rounded()), bounds.width),
-                       y: min(max(0, p.y.rounded()), bounds.height))
+    override func magnify(with event: NSEvent) {
+        let anchor = convert(event.locationInWindow, from: nil)
+        viewport.magnify(by: event.magnification, at: anchor, in: bounds)
+        if viewport.zoom == 1 {
+            image = nil
+        } else if image == nil && !loadingPreview {
+            // Accumulate the first pinch while ScreenCaptureKit prepares the frame.
+            loadingPreview = true
+            previewFailed = false
+            Task { [weak self, preview] in
+                let frame = try? await preview()
+                guard let self else { return }
+                loadingPreview = false
+                guard viewport.zoom > 1 else { return }
+                image = frame
+                if frame == nil {
+                    viewport = AreaViewport()
+                    previewFailed = true
+                }
+                refresh()
+            }
+        }
+        refresh()
+    }
+
+    override func scrollWheel(with event: NSEvent) {
+        guard viewport.zoom > 1, drag == nil else { return }
+        let factor: CGFloat = event.hasPreciseScrollingDeltas ? 1 : 12
+        viewport.pan(by: CGPoint(x: event.scrollingDeltaX * factor, y: event.scrollingDeltaY * factor), in: bounds)
+        refresh()
+    }
+
+    private func displayPoint(_ point: CGPoint) -> CGPoint {
+        let p = point.applying(transform.inverted())
+        return CGPoint(x: min(max(0, (p.x * scale).rounded() / scale), bounds.width),
+                       y: min(max(0, (p.y * scale).rounded() / scale), bounds.height))
     }
 
     override func mouseDown(with event: NSEvent) {
-        guard countdown == nil else { return }
         finishAnimation()
-        let p = point(event)
-        if !toolbar.isHidden && toolbar.frame.contains(p) { return }
-        let handle = handles.first { hitBox($0.1).contains(p) }?.0
+        let location = convert(event.locationInWindow, from: nil)
+        if !toolbar.isHidden && toolbar.frame.contains(location) { return }
+        let handle = handles.first { hitBox($0.1).contains(location) }?.0
+        let p = displayPoint(location)
         if handle == nil && area?.rect.contains(p) != true { area = nil }
         drag = Drag(start: p, original: area, handle: handle)
         refresh()
@@ -274,7 +330,7 @@ private final class RecordingAreaView: NSView {
 
     override func mouseDragged(with event: NSEvent) {
         guard let drag else { return }
-        let p = point(event)
+        let p = displayPoint(convert(event.locationInWindow, from: nil))
         let delta = CGSize(width: p.x - drag.start.x, height: p.y - drag.start.y)
         if let original = drag.original {
             if let handle = drag.handle {
@@ -306,7 +362,7 @@ private final class RecordingAreaView: NSView {
     override func mouseUp(with event: NSEvent) {
         guard drag != nil else { return }
         mouseDragged(with: event)
-        if drawing, let rect, rect.width < minimum || rect.height < minimum { area = nil }
+        if drawing, let rect = area?.rect, rect.width < minimum || rect.height < minimum { area = nil }
         drag = nil
         refresh()
     }
@@ -315,13 +371,19 @@ private final class RecordingAreaView: NSView {
         // Keep even the transparent interior mouse-active for moving the selection.
         NSColor.black.withAlphaComponent(0.01).setFill()
         bounds.fill(using: .copy)
+        image?.draw(in: bounds.applying(transform), from: .zero, operation: .copy, fraction: 1,
+                    respectFlipped: true, hints: [.interpolation: NSImageInterpolation.none.rawValue])
         let shade = NSBezierPath(rect: bounds)
         if let rect { shade.appendRect(rect) }
         shade.windingRule = .evenOdd
         NSColor.black.withAlphaComponent(0.54).setFill()
         shade.fill()
+        if previewFailed {
+            hint("Zoom unavailable. Pinch to retry.", at: CGPoint(x: bounds.midX, y: 32))
+        }
         guard let rect else {
-            hint("Drag to select the recording area     Esc to cancel", at: CGPoint(x: bounds.midX, y: 76))
+            let gesture = image == nil ? "Pinch to zoom" : "Scroll to pan"
+            hint("Drag to select     \(gesture)     Esc to clear", at: CGPoint(x: bounds.midX, y: 76))
             return
         }
         let border = NSBezierPath(rect: rect)
@@ -332,29 +394,16 @@ private final class RecordingAreaView: NSView {
         border.lineWidth = 1.5
         border.stroke()
 
-        if let countdown {
-            let x = min(max(88, rect.midX), bounds.width - 88)
-            let y = min(max(86, rect.midY), bounds.height - 86)
-            background(CGRect(x: x - 82, y: y - 80, width: 164, height: 160), radius: 24)
-            text(String(countdown), at: CGPoint(x: x, y: y - 29), size: 61)
-            text(sizeText, at: CGPoint(x: x, y: y + 17), size: 14)
-            text("Esc to change area", at: CGPoint(x: x, y: y + 58), size: 12)
-            for i in 0..<3 {
-                (i < countdown ? NSColor.systemRed : .white.withAlphaComponent(0.24)).setFill()
-                let step = CGRect(x: x - 21 + CGFloat(i * 16), y: y + 35, width: 10, height: 4)
-                NSBezierPath(roundedRect: step, xRadius: 2, yRadius: 2).fill()
-            }
-            return
-        }
         if drawing, let drag {
-            let x = drag.start.x == rect.minX ? rect.maxX + 80 : rect.minX - 80
-            let y = drag.start.y == rect.minY ? rect.maxY + 28 : rect.minY - 28
+            let start = drag.start.applying(transform)
+            let x = start.x == rect.minX ? rect.maxX + 80 : rect.minX - 80
+            let y = start.y == rect.minY ? rect.maxY + 28 : rect.minY - 28
             hint(sizeText, at: CGPoint(x: min(max(72, x), bounds.width - 72),
                                        y: min(max(22, y), bounds.height - 22)))
             return
         }
         if let previousRect {
-            let outline = NSBezierPath(rect: previousRect)
+            let outline = NSBezierPath(rect: previousRect.applying(transform))
             outline.setLineDash([5, 5], count: 2, phase: 0)
             NSColor.white.withAlphaComponent(0.65).setStroke()
             outline.stroke()
@@ -376,33 +425,25 @@ private final class RecordingAreaView: NSView {
             (active ? NSColor.white : .black.withAlphaComponent(0.55)).setStroke()
             path.stroke()
         }
-        if rect.minY > 94 && toolbar.frame.minY > rect.minY {
-            let message = area?.ratio == .free ? "Drag inside to move or use a handle to resize" :
-                "Drag a handle to resize freely"
+        if rect.minY > 94 && toolbar.frame.minY > rect.minY && rect.intersects(bounds) {
+            let message = image == nil ? "Pinch to zoom · Drag a handle to resize" :
+                "Scroll to pan · Pinch to zoom out"
             hint(message, at: CGPoint(x: min(max(180, rect.midX), bounds.width - 180), y: rect.minY - 40))
         }
     }
 
-    private func background(_ frame: CGRect, radius: CGFloat) {
-        let path = NSBezierPath(roundedRect: frame, xRadius: radius, yRadius: radius)
+    private func hint(_ string: String, at center: CGPoint) {
+        let attributes: [NSAttributedString.Key: Any] = [
+            .font: NSFont.monospacedDigitSystemFont(ofSize: 14, weight: .medium), .foregroundColor: NSColor.white
+        ]
+        let size = (string as NSString).size(withAttributes: attributes)
+        let frame = CGRect(x: center.x - size.width / 2 - 15, y: center.y - 18, width: size.width + 30, height: 36)
+        let path = NSBezierPath(roundedRect: frame, xRadius: 12, yRadius: 12)
         NSColor(white: 0.13, alpha: 0.94).setFill()
         path.fill()
         NSColor.white.withAlphaComponent(0.25).setStroke()
         path.stroke()
-    }
-
-    private func hint(_ string: String, at center: CGPoint) {
-        let width = (string as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 14, weight: .medium)]).width + 30
-        background(CGRect(x: center.x - width / 2, y: center.y - 18, width: width, height: 36), radius: 12)
-        text(string, at: center, size: 14)
-    }
-
-    private func text(_ string: String, at center: CGPoint, size: CGFloat) {
-        let attributes: [NSAttributedString.Key: Any] = [
-            .font: NSFont.monospacedDigitSystemFont(ofSize: size, weight: .medium), .foregroundColor: NSColor.white
-        ]
-        let measured = (string as NSString).size(withAttributes: attributes)
-        (string as NSString).draw(at: CGPoint(x: center.x - measured.width / 2, y: center.y - measured.height / 2),
+        (string as NSString).draw(at: CGPoint(x: center.x - size.width / 2, y: center.y - size.height / 2),
                                   withAttributes: attributes)
     }
 }

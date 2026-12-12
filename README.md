@@ -33,11 +33,13 @@ With multiple displays, click the monitor button with up and down arrows beside 
 
 **Record part of a display** — Hover over the countdown and click **Select area** (the viewfinder beside the display switcher or **Cancel**). Drag a rectangle anywhere on that display. The countdown stays paused while you adjust the frame, and the toolbar shows the output size in pixels.
 
-- Drag inside the frame to move it. Drag outside it to draw a new frame.
+- Pinch around the pointer to zoom in up to 16×, then scroll with two fingers to pan. Zoom uses a still preview of the display. Pinch back to 1× to see the live desktop again. Zooming and panning leave the recording frame unchanged.
+- Drag a corner or edge to resize down to individual display pixels. Drag inside the frame to move it or outside to draw a new frame.
 - Open **Free** and choose **16:9**, **1:1**, or **9:16**. The frame shrinks to fit the chosen shape while keeping its top-left corner fixed. Dragging a handle returns to free resizing.
-- Click **Record** to start a fresh three-second countdown. Press **Esc** during those three seconds to adjust the same frame again. During selection, **Esc** or **×** cancels without saving.
+- Click **Apply** or press **Return** to return to the centered countdown. Hover to pause, change audio, or click the yellow viewfinder to edit the same frame.
+- Click **×** or press **Esc** in the editor to clear the area and return to the countdown with the whole display selected. To cancel recording altogether, click **Cancel** in the countdown.
 
-The selected area applies only to this recording. Audio choices stay in effect. **Disable video** hides the area button.
+The area applies only to this recording. Switching displays clears it. **Disable video** hides the viewfinder and ignores the crop for MP3. Turning video back on restores the selection.
 
 The centered glass widens while the three red countdown segments travel upward and merge into the Cancel button. Moving away reverses the same motion smoothly, returning the segments to the countdown. macOS Reduce Motion makes the change immediate.
 
@@ -112,7 +114,7 @@ Swift tests encode and decode generated tones for all three audio-only combinati
 ./scripts/test-countdown.sh
 ```
 
-Use `./scripts/test-countdown.sh --area-only` to exercise the selection toolbar, frame movement, resizing, aspect ratios, Escape, and display removal without recording the desktop.
+Use `./scripts/test-countdown.sh --area-only` to exercise simulated pinch and pan gestures, pixel-level resizing, aspect ratios, applying, reopening and clearing a crop, and display removal without recording the desktop.
 
 The HUD check saves images in `dist/` for layout inspection and checks the red-segment morph, Cancel capsule alignment, top-anchored resizing, rapid reversals, and Reduce Motion, including changes during an animation. It also checks Settings hover/reversal, folder selection/cancellation/reset, and countdown pausing while choosing a folder. Add `--capture-window` to save composited HUD-only screenshots when screen-recording permission is already available. Folder and microphone permission responses are simulated; folder tests use isolated preference suites and do not change your saved destination or macOS permissions. These checks do not replace a real recording test with macOS permission granted. To check audio manually, record with each combination of switches, play a sound for Mac audio, speak into the microphone, and confirm playback includes only the sources you enabled.
 

@@ -46,6 +46,16 @@ final class RecordingCountdown: NSObject {
     private let nextDisplayButton = NSButton()
     private let areaButton = NSButton()
     private var areaPanel: RecordingAreaPanel?
+    private var crop: (display: Display, area: RecordingArea)? {
+        didSet {
+            let active = crop != nil
+            let label = active ? "Edit recording area" : "Select area"
+            areaButton.toolTip = active ? "Edit recording area or clear with ×" : label
+            areaButton.setAccessibilityLabel(label)
+            areaButton.contentTintColor = active ? .black : .white
+            areaButton.layer?.backgroundColor = (active ? NSColor.systemYellow : .white.withAlphaComponent(0.10)).cgColor
+        }
+    }
     private let cancelButton = NSButton()
     private let systemAudioSwitch = NSSwitch()
     private let microphoneSwitch = NSSwitch()
@@ -78,6 +88,7 @@ final class RecordingCountdown: NSObject {
     private let requestMicrophoneAccess: () async -> Bool
     private let reduceMotion: () -> Bool
     private let displays: () -> [Display]
+    private let areaPreview: (Display) async throws -> NSImage
     private let movePointer: (CGDirectDisplayID, NSPoint) -> Void
 
     init(preferences: RecordingPreferences = RecordingPreferences(),
@@ -89,6 +100,7 @@ final class RecordingCountdown: NSObject {
     }, reduceMotion: @escaping () -> Bool = {
         NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
     }, displays: @escaping () -> [Display] = { Display.attached() },
+         areaPreview: @escaping (Display) async throws -> NSImage = RecordingAreaPanel.capturePreview,
          pointerLocation: @escaping () -> NSPoint = { NSEvent.mouseLocation },
          movePointer: @escaping (CGDirectDisplayID, NSPoint) -> Void = { id, point in
         _ = CGDisplayMoveCursorToPoint(id, point)
@@ -99,6 +111,7 @@ final class RecordingCountdown: NSObject {
         self.preferences = preferences
         self.chooseDirectory = chooseDirectory
         self.displays = displays
+        self.areaPreview = areaPreview
         self.movePointer = movePointer
         let bounds = NSRect(x: 0, y: 0, width: 180, height: 184)
         panel = NSPanel(
@@ -185,8 +198,6 @@ final class RecordingCountdown: NSObject {
         areaButton.frame = NSRect(x: 74, y: 146, width: 34, height: 24)
         areaButton.image = NSImage(systemSymbolName: "plus.viewfinder", accessibilityDescription: nil)
             ?? NSImage(systemSymbolName: "viewfinder", accessibilityDescription: nil)
-        areaButton.toolTip = "Select area"
-        areaButton.setAccessibilityLabel("Select area")
         areaButton.target = self
         areaButton.action = #selector(selectArea)
         nextDisplayButton.frame = NSRect(x: 116, y: 146, width: 42, height: 24)
@@ -246,6 +257,7 @@ final class RecordingCountdown: NSObject {
     func run() async -> RecordingSelection? {
         cancel()
         state = CountdownState()
+        crop = nil
         audio = RecordingAudioSettings()
         systemAudioSwitch.state = .off
         microphoneSwitch.state = .off
@@ -302,17 +314,24 @@ final class RecordingCountdown: NSObject {
         guard continuation != nil, panel.isVisible, optionsView.acceptsInteraction,
               !state.isWaitingForPermission, !state.isChoosingFolder, disableVideoSwitch.state == .off,
               let display = displays().first(where: { $0.id == displayID }) else { return }
-        let picker = RecordingAreaPanel(display: display, reduceMotion: reduceMotion)
+        let picker = RecordingAreaPanel(display: display, area: crop?.area, reduceMotion: reduceMotion,
+                                        preview: areaPreview)
         areaPanel = picker
+        timer?.cancel()
         stopTransition()
         panel.orderOut(nil)
-        picker.onCancel = { [weak self] in self?.cancel() }
-        picker.onCountdown = { [weak self] counting in
-            guard let self else { return }
+        picker.onFinish = { [weak self, weak picker] area in
+            guard let self, let picker, areaPanel === picker else { return }
+            crop = area.map { (display, $0) }
+            picker.orderOut(nil)
+            areaPanel = nil
+            // Restore the compact countdown before checking where the pointer landed.
             state = CountdownState()
-            if counting { restartTimer() } else { timer?.cancel() }
+            showOptions(false)
+            panel.orderFrontRegardless()
+            setHovering(glass.containsMouse)
+            restartTimer()
         }
-        timer?.cancel()
         picker.makeKeyAndOrderFront(nil)
     }
 
@@ -324,6 +343,7 @@ final class RecordingCountdown: NSObject {
         guard attached.count > 1 else { return }
         let nextIndex = attached.firstIndex { $0.id == displayID }.map { ($0 + 1) % attached.count } ?? 0
         let display = attached[nextIndex]
+        crop = nil
         placePanel(on: display)
         let buttonCenter = NSPoint(x: nextDisplayButton.bounds.midX, y: nextDisplayButton.bounds.midY)
         let point = panel.convertPoint(toScreen: nextDisplayButton.convert(buttonCenter, to: nil))
@@ -333,15 +353,15 @@ final class RecordingCountdown: NSObject {
     }
 
     @objc private func screenParametersChanged(_ notification: Notification) {
-        if let areaPanel {
-            // Never replace a chosen region with a full-screen capture on disconnect or resize.
-            let display = displays().first { $0.id == displayID }
-            if display?.frame != areaPanel.display.frame || display?.scale != areaPanel.display.scale { cancel() }
-            return
-        }
-        guard continuation != nil, panel.isVisible else { return }
+        guard continuation != nil else { return }
         let attached = displays()
+        // Protect the selection both in the editor and during the normal countdown.
+        if let source = areaPanel?.display ?? crop?.display {
+            let display = attached.first { $0.id == source.id }
+            if display?.frame != source.frame || display?.scale != source.scale { cancel(); return }
+        }
         layoutDisplayButtons(attached)
+        guard panel.isVisible else { return }
         guard let display = attached.first(where: { $0.id == displayID }) ?? attached.first else { return }
         placePanel(on: display)
         setHovering(glass.containsMouse)
@@ -392,14 +412,13 @@ final class RecordingCountdown: NSObject {
                     if !state.isComplete { updateNumber() }
                 }
                 panel.orderOut(nil)
-                areaPanel?.orderOut(nil)
                 StartupTiming.mark("countdown_hidden")
                 // Let WindowServer present the removal before ScreenCaptureKit starts.
                 try await Task.sleep(for: .milliseconds(150))
                 try Task.checkCancellation()
                 StartupTiming.mark("countdown_complete")
                 finish(RecordingSelection(displayID: displayID, audio: audio,
-                                          disableVideo: disableVideoSwitch.state == .on, area: areaPanel?.area))
+                                          disableVideo: disableVideoSwitch.state == .on, area: crop?.area))
             } catch {
                 // Hover, cancellation, and permission changes invalidate this timer.
             }
@@ -407,7 +426,6 @@ final class RecordingCountdown: NSObject {
     }
 
     private func updateNumber() {
-        areaPanel?.showCountdown(state.remainingSeconds)
         number.stringValue = String(state.remainingSeconds)
         for (index, step) in steps.enumerated() {
             step.layer?.backgroundColor = (index < state.remainingSeconds
