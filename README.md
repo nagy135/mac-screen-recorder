@@ -6,11 +6,11 @@ The app encodes recordings as you go. No separate encoder installation, recordin
 
 ## Preview
 
-Hover over the countdown to choose what to record. Move the pointer away to restart the countdown.
+Hover over the countdown to pause it and choose what to record. Move the pointer away to restart the full **3, 2, 1** countdown.
 
-[![Mac Screen Recorder’s audio and area controls over a Finder window. Click to watch the demo.](docs/media/preview.png)](docs/media/preview.mp4)
+[![Over a Finder window, the pointer pauses the countdown at 1, turns on Mac audio, and moves away. The countdown restarts at 3 and finishes.](docs/media/preview.webp)](docs/media/preview.mp4)
 
-[Watch or download the preview MP4](docs/media/preview.mp4) (18 seconds, 537 KB).
+[Watch or download the MP4](docs/media/preview.mp4) (8 seconds, 250 KB).
 
 ## Keyboard shortcuts
 
