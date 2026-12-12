@@ -4,6 +4,14 @@ A small native macOS menu bar app. Open it to start a floating **3, 2, 1** count
 
 The app encodes recordings as you go. No separate encoder installation, recording window, or Dock icon is needed.
 
+## Preview
+
+Hover over the countdown to choose what to record. Move the pointer away to restart the countdown.
+
+[![Mac Screen Recorder’s audio and area controls over a Finder window. Click to watch the demo.](docs/media/preview.png)](docs/media/preview.mp4)
+
+[Watch or download the preview MP4](docs/media/preview.mp4) (18 seconds, 537 KB).
+
 ## Keyboard shortcuts
 
 The two stop shortcuts work system-wide while the recorder is running. **⌘⌥⇧** means **Command + Option + Shift**.
@@ -16,14 +24,6 @@ The two stop shortcuts work system-wide while the recorder is running. **⌘⌥�
 | **⌘⌥⇧S** or **⌘⌥⇧T** | During the countdown | Cancel without saving a file or opening another app. |
 | **Return** | Selecting an area | Apply the selection and return to the countdown. |
 | **Esc** | Selecting an area | Clear the selection and return to the countdown with the whole display selected. |
-
-## Preview
-
-Hover to choose Mac audio and microphone, then move away to restart the countdown.
-
-[![Watch the Mac Screen Recorder demo](docs/media/preview.jpg)](docs/media/preview.mp4)
-
-[Watch or download the preview MP4](docs/media/preview.mp4) (18 seconds, 537 KB).
 
 ## Use
 
