@@ -53,4 +53,4 @@ Five runs are a small local sample, not a guaranteed latency range. Permission p
 "/Applications/Mac Screen Recorder.app/Contents/MacOS/MacScreenRecorder" --measure-startup --smoke-test 2> dist/startup-timing.log
 ```
 
-Repeat the last command to collect independent runs. `STARTUP_TIMING` lines contain stage names and `elapsed_ms` JSON fields. The command saves a normal MP4 in `~/Documents/Videos` and opens Finder after saving. The benchmark videos and raw local diagnostic logs are not committed to the repository.
+Repeat the last command to collect independent runs. `STARTUP_TIMING` lines contain stage names and `elapsed_ms` JSON fields. The command saves a normal MP4 in `~/Documents` and opens Finder after saving. The benchmark videos and raw local diagnostic logs are not committed to the repository.

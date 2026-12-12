@@ -24,6 +24,12 @@ final class Recorder: NSObject, SCStreamDelegate, SCRecordingOutputDelegate {
     private var stopRequested = false
     private var stopInFlight = false
     private var terminal = false
+    private let preferences: RecordingPreferences
+
+    init(preferences: RecordingPreferences = RecordingPreferences()) {
+        self.preferences = preferences
+        super.init()
+    }
 
     var isFinished: Bool { terminal }
 
@@ -102,9 +108,7 @@ final class Recorder: NSObject, SCStreamDelegate, SCRecordingOutputDelegate {
             config.sampleRate = 48_000
             config.channelCount = 2
 
-            let directory = FileManager.default.homeDirectoryForCurrentUser
-                .appendingPathComponent("Documents/Videos", isDirectory: true)
-            let url = try RecordingFile.destination(in: directory)
+            let url = try RecordingFile.destination(in: preferences.outputDirectory)
             let recordingConfig = SCRecordingOutputConfiguration()
             recordingConfig.outputURL = url
             recordingConfig.outputFileType = .mp4

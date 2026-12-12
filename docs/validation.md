@@ -65,3 +65,16 @@ Real microphone-only and combined-audio recording still require a user-approved 
 - Added a stretchable rounded material mask so the behind-window blur and window shadow follow the same corners as the foreground; clipping only the layer had left a faint rectangular backdrop.
 - Hover changes resize and crossfade over 220 ms, keep both layouts centered, ignore stale animation completions after reversal, and respect Reduce Motion.
 - The native HUD check passed with rapid hover reversals. Ran `./scripts/test-countdown.sh --capture-window` to capture the composited windows with ScreenCaptureKit, verified fully transparent corner pixels, and visually inspected both rounded states. This optional flag requires existing screen-capture permission and does not create a recording.
+
+## Built-in video editor (2026-11-03)
+
+- Replaced the LosslessCut launch path with a native editor window on ⌘⌥⇧T; countdown hints now name Editor. The original file remains saved separately.
+- `scripts/test-video-editor.sh` passes the complete 12-test suite for each of three real MP4 fixtures: video with audio, silent video, and delayed audio. Each fixture exercises trimming at 1×, constant 10×, and a smooth 1×–10×–1× ramp, checks output duration within 60 ms, checks track counts and decodable video, and verifies that source bytes remain unchanged. ffmpeg generates fixtures only; it is not an application dependency.
+- Native UI verification: added three speed points, moved the trim-start handle, dragged the playhead, played the edited preview, and saved through NSSavePanel. The window showed edited length 3.38 seconds and actual rendered size 936 KB; ffprobe confirmed 3.378333 seconds and 936,267 bytes for the saved output. Closing the window exited the recorder.
+- Speed exports use a fixed 30 fps video composition; otherwise short retimed segments can exceed encoder frame-rate limits. Speed integration uses 100 ms source slices with smoothstep interpolation and constant-rate coalescing. Audio follows speed with pitch changes.
+
+## Standalone Video Editor extraction (2026-11-03)
+
+- Editor UI, models, media rendering, and export tests moved into the sibling `video-editor` Swift package. Recorder's trim shortcut uses `VideoEditorLauncher` to find `com.nagy135.video-editor`, start a new editor instance with the completed MP4 path as an argument, and quit. Finder/error fallback retains the original recording if launch fails.
+- Both packages build; recorder's nine tests pass, and editor's three tests pass for each of audio, silent, and delayed-audio fixtures. Both apps installed successfully.
+- Compiled `scripts/test-editor-handoff.swift` with the production launcher and passed a fixture whose filename contains spaces. LaunchServices opened the standalone `/Applications/Video Editor.app`; native inspection confirmed the correct window filename, six-second duration, rendered size, editor controls, and standalone app menu. ⌘Q quit the editor normally.

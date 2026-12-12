@@ -25,6 +25,51 @@ import Testing
     #expect(throws: (any Error).self) { try RecordingFile.destination(in: file) }
 }
 
+@Test func outputFolderPersistsAcrossPreferenceInstancesAndCanReset() throws {
+    let suite = "com.nagy135.mac-screen-recorder.tests.\(UUID().uuidString)"
+    let defaults = UserDefaults(suiteName: suite)!
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let defaultDirectory = root.appendingPathComponent("Default", isDirectory: true)
+    let chosenDirectory = root.appendingPathComponent("Chosen folder", isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let preferences = RecordingPreferences(defaults: defaults, defaultOutputDirectory: defaultDirectory)
+    #expect(preferences.outputDirectory == defaultDirectory)
+    #expect(preferences.usesDefaultOutputDirectory)
+    preferences.outputDirectory = chosenDirectory
+
+    let reopened = RecordingPreferences(defaults: UserDefaults(suiteName: suite)!,
+                                        defaultOutputDirectory: defaultDirectory)
+    #expect(reopened.outputDirectory.standardizedFileURL == chosenDirectory.standardizedFileURL)
+    #expect(!reopened.usesDefaultOutputDirectory)
+    let recording = try RecordingFile.destination(in: reopened.outputDirectory)
+    #expect(recording.deletingLastPathComponent().standardizedFileURL == chosenDirectory.standardizedFileURL)
+    try Data("recording".utf8).write(to: recording)
+    #expect(FileManager.default.fileExists(atPath: recording.path))
+
+    reopened.resetOutputDirectory()
+    #expect(preferences.outputDirectory == defaultDirectory)
+    #expect(preferences.usesDefaultOutputDirectory)
+}
+
+@Test func folderPickerPausesUntilDismissedAndResetsCountdown() {
+    var countdown = CountdownState()
+    countdown.setHovering(true)
+    countdown.setChoosingFolder(true)
+    countdown.setHovering(false)
+    for _ in 0..<10 { countdown.tick() }
+    #expect(countdown.isPaused)
+    #expect(countdown.remainingSeconds == 3)
+    countdown.setChoosingFolder(false)
+    #expect(!countdown.isPaused)
+    countdown.tick()
+    #expect(countdown.remainingSeconds == 2)
+    countdown.setChoosingFolder(true)
+    countdown.setWaitingForPermission(true)
+    countdown.setChoosingFolder(false)
+    #expect(countdown.isPaused)
+}
+
 @Test(arguments: [
     (1920, 1080, 1920, 1080),
     (5120, 2880, 3840, 2160),

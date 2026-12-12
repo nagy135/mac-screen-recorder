@@ -1,5 +1,6 @@
 import AppKit
 import CoreGraphics
+import RecorderCore
 
 @main
 struct MacScreenRecorderApp {
@@ -20,8 +21,9 @@ struct MacScreenRecorderApp {
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    private let recorder = Recorder()
-    private let countdown = RecordingCountdown()
+    private let preferences = RecordingPreferences()
+    private lazy var recorder = Recorder(preferences: preferences)
+    private lazy var countdown = RecordingCountdown(preferences: preferences)
     private var statusItem: NSStatusItem?
     private var shortcut: GlobalShortcut?
     private var terminationPending = false
@@ -77,12 +79,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             NSLog("Saved recording: %@", url.path)
             if completionAction == .trim {
                 do {
-                    try await LosslessCut.open(url)
-                    NSLog("Opened recording in LosslessCut: %@", url.path)
+                    try await VideoEditorLauncher.open(url)
                 } catch {
                     NSWorkspace.shared.activateFileViewerSelecting([url])
                     let alert = NSAlert()
-                    alert.messageText = "Recording saved; could not open LosslessCut"
+                    alert.messageText = "Recording saved; could not open Video Editor"
                     alert.informativeText = "\(error.localizedDescription)\n\nYour recording is safe at \(url.path)."
                     alert.addButton(withTitle: "OK")
                     NSApp.activate(ignoringOtherApps: true)
@@ -104,7 +105,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             text = "Starting recording — click, ⌘⌥⇧S or ⌘⌥⇧T to cancel"
         case .recording:
             color = .systemRed
-            text = "Recording — click or ⌘⌥⇧S to save; ⌘⌥⇧T to open in LosslessCut"
+            text = "Recording — click or ⌘⌥⇧S to save; ⌘⌥⇧T to edit the video"
             if (CommandLine.arguments.contains("--smoke-test") || CommandLine.arguments.contains("--smoke-test-trim")), !smokeTestScheduled {
                 smokeTestScheduled = true
                 Task {

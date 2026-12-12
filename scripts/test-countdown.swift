@@ -13,6 +13,15 @@ struct CountdownCheck {
         let trackingMonitor = NSEvent.addLocalMonitorForEvents(matching: [.mouseEntered, .mouseExited]) { _ in nil }
         Task { @MainActor in
             do {
+                if CommandLine.arguments.contains("--settings-only") {
+                    let event = NSEvent.mouseEvent(with: .mouseMoved, location: .zero,
+                                                  modifierFlags: [], timestamp: 0, windowNumber: 0,
+                                                  context: nil, eventNumber: 0, clickCount: 0, pressure: 0)!
+                    try await checkAdvanced(event: event)
+                    print("Settings HUD passed: stable expansion, carets, native folder dialog, saved folder, cancellation and reset")
+                    app.terminate(nil)
+                    return
+                }
                 let pointer = TestPointer()
                 let countdown = RecordingCountdown(microphoneAuthorizationStatus: { .authorized },
                                                    pointerLocation: { pointer.location })
@@ -30,6 +39,7 @@ struct CountdownCheck {
                     .first { $0.accessibilityLabel() == "Recording countdown" }!
                 precondition(number.stringValue == "1", "Countdown must run 3, 2, 1; received \(number.stringValue)")
                 let center = NSPoint(x: panel.frame.midX, y: panel.frame.midY)
+                let top = panel.frame.maxY
                 pointer.enter(content, event: event)
                 try await Task.sleep(for: .milliseconds(100))
                 precondition(panel.frame.width > 180 && panel.frame.width < 240,
@@ -45,15 +55,16 @@ struct CountdownCheck {
                 try await saveWindowSnapshot(panel, to: "dist/countdown-morph-window.png")
                 try await Task.sleep(for: .milliseconds(650))
                 precondition(panel.frame.width == 240, "Hover must expand the HUD")
-                precondition(abs(panel.frame.midX - center.x) < 1 && abs(panel.frame.midY - center.y) < 1,
-                             "Morph must keep the HUD centered")
+                precondition(abs(panel.frame.midX - center.x) < 1 && abs(panel.frame.maxY - top) < 1,
+                             "Morph must keep the HUD's horizontal center and top edge fixed")
                 precondition(countdownView.isHidden, "Settling must hide outgoing countdown content")
                 let cancel = descendants(content).compactMap { $0 as? NSButton }
                     .first { $0.accessibilityLabel() == "Cancel recording" }!
                 let capsule = segments.reduce(NSRect.null) { $0.union($1.frame) }
-                precondition(abs(capsule.minX - cancel.frame.minX) < 0.5 &&
-                             abs(capsule.maxX - cancel.frame.maxX) < 0.5 &&
-                             capsule.minY == cancel.frame.minY && capsule.height == cancel.frame.height,
+                let cancelFrame = content.convert(cancel.bounds, from: cancel)
+                precondition(abs(capsule.minX - cancelFrame.minX) < 0.5 &&
+                             abs(capsule.maxX - cancelFrame.maxX) < 0.5 &&
+                             capsule.minY == cancelFrame.minY && capsule.height == cancelFrame.height,
                              "The red segments must join into the actual Cancel button background")
                 let switches = descendants(content).compactMap { $0 as? NSSwitch }
                 let systemAudio = switches.first { $0.accessibilityLabel() == "Mac audio" }!
@@ -129,8 +140,9 @@ struct CountdownCheck {
                 try await checkPermission(allowed: false, event: event)
                 try await checkCancelledPermission(event: event)
                 try await checkReducedMotion(event: event)
+                try await checkAdvanced(event: event)
                 try await checkDisplayCycling(event: event)
-                print("Countdown HUD passed: reversible red-segment morph, Cancel capsule alignment, reduced motion, hover/pause, repeated restart, independent audio selection, reset, cancellation, hide delay, granted/denied/cancelled permission prompts, and display cycling with pointer handoff")
+                print("Countdown HUD passed: red-segment morph, stable Settings hover/reversal, folded carets, folder selection/cancel/reset, paused and cancelled dialogs, reduced motion, audio selection, countdown reset, cancellation, permission prompts, and display cycling with pointer handoff")
                 app.terminate(nil)
             } catch {
                 fatalError("Countdown HUD check failed: \(error)")
@@ -161,9 +173,174 @@ struct CountdownCheck {
         precondition(panel.frame.width == 180, "Reduce Motion must return to countdown immediately")
         pointer.enter(content, event: event)
         precondition(panel.frame.width == 240, "Reduce Motion must open settings immediately")
+        let advanced = descendants(content).first { $0.identifier?.rawValue == "advanced-settings" }!
+        advanced.mouseEntered(with: event)
+        precondition(panel.frame.height == 320, "Reduce Motion must expand Advanced immediately")
+        advanced.mouseExited(with: event)
+        precondition(panel.frame.height == 224, "Reduce Motion must collapse Advanced immediately")
         countdown.cancel()
         let selected = await result.value
         precondition(selected == nil)
+    }
+
+    @MainActor
+    private static func checkAdvanced(event: NSEvent) async throws {
+        let suite = "com.nagy135.mac-screen-recorder.hud-tests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let defaultFolder = root.appendingPathComponent("Default", isDirectory: true)
+        let chosenFolder = root.appendingPathComponent("Chosen folder", isDirectory: true)
+        try FileManager.default.createDirectory(at: defaultFolder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let preferences = RecordingPreferences(defaults: defaults, defaultOutputDirectory: defaultFolder)
+        var resolveFolder: CheckedContinuation<URL?, Never>?
+        var pickerDirectory: URL?
+        let pointer = TestPointer()
+        let countdown = RecordingCountdown(preferences: preferences, chooseDirectory: { directory in
+            pickerDirectory = directory
+            return await withCheckedContinuation { resolveFolder = $0 }
+        }, pointerLocation: { pointer.location })
+        let result = Task { await countdown.run() }
+        try await Task.sleep(for: .milliseconds(100))
+        let panel = NSApp.windows.first { $0.isVisible && $0 is NSPanel }!
+        let content = panel.contentView!
+        pointer.enter(content, event: event)
+        try await Task.sleep(for: .milliseconds(750))
+        precondition(panel.frame.height == 224)
+        let advanced = descendants(content).first { $0.identifier?.rawValue == "advanced-settings" }!
+        let buttons = descendants(content).compactMap { $0 as? NSButton }
+        let header = buttons.first { $0.accessibilityLabel() == "Settings" }!
+        let choose = buttons.first { $0.accessibilityLabel() == "Choose recordings folder" }!
+        let reset = buttons.first { $0.title == "Use default" }!
+        let label = descendants(content).compactMap { $0 as? NSTextField }
+            .first { $0.accessibilityLabel() == "Recording output folder" }!
+        let top = panel.frame.maxY
+        let headerY = panel.convertToScreen(content.convert(header.bounds, from: header)).midY
+        let carets = descendants(content).filter { $0.identifier?.rawValue.hasPrefix("settings-caret-") == true }
+        precondition(header.title == "Settings" && header.image == nil && carets.count == 2)
+        precondition(carets.allSatisfy { !$0.isHidden && $0.alphaValue == 1 }, "Both down carets must be visible when folded")
+        let pinnedViews: [NSView] = [header] + descendants(content).filter {
+            $0 is NSSwitch || ($0 as? NSTextField)?.stringValue == "Audio" ||
+            ($0 as? NSButton)?.accessibilityLabel() == "Cancel recording" ||
+            ($0 as? NSTextField)?.stringValue.contains("→") == true
+        }
+        let pinnedFrames = pinnedViews.map { panel.convertToScreen(content.convert($0.bounds, from: $0)) }
+        saveSnapshot(content, to: "dist/countdown-settings-folded.png")
+        try await saveWindowSnapshot(panel, to: "dist/countdown-settings-folded-window.png")
+        advanced.mouseEntered(with: event)
+        var maxDrift = 0.0
+        var maxFractionalPixel = 0.0
+        for _ in 0..<60 {
+            try await Task.sleep(for: .milliseconds(13))
+            for (view, original) in zip(pinnedViews, pinnedFrames) {
+                let frame = panel.convertToScreen(content.convert(view.bounds, from: view))
+                maxDrift = max(maxDrift, abs(frame.minX - original.minX), abs(frame.minY - original.minY))
+                let pixelY = frame.minY * panel.backingScaleFactor
+                maxFractionalPixel = max(maxFractionalPixel, abs(pixelY - pixelY.rounded()))
+            }
+        }
+        precondition(maxDrift < 0.001, "Settings expansion moved upper content by \(maxDrift) points")
+        precondition(maxFractionalPixel < 0.001, "Settings content landed between backing pixels by \(maxFractionalPixel)")
+        precondition(carets.allSatisfy { $0.isHidden }, "The carets must disappear when expanded")
+        precondition(panel.frame.height == 320)
+        precondition(abs(panel.frame.maxY - top) < 1 &&
+                     abs(panel.convertToScreen(content.convert(header.bounds, from: header)).midY - headerY) < 1,
+                     "Advanced must expand downward without moving its hover target")
+        precondition(label.toolTip == defaultFolder.path && !reset.isEnabled)
+        saveSnapshot(content, to: "dist/countdown-settings-expanded.png")
+        try await saveWindowSnapshot(panel, to: "dist/countdown-settings-expanded-window.png")
+        advanced.mouseExited(with: event)
+        for _ in 0..<60 {
+            try await Task.sleep(for: .milliseconds(13))
+            for (view, original) in zip(pinnedViews, pinnedFrames) {
+                let frame = panel.convertToScreen(content.convert(view.bounds, from: view))
+                precondition(abs(frame.minX - original.minX) < 0.001 && abs(frame.minY - original.minY) < 0.001,
+                             "Settings collapse must keep upper content stationary")
+            }
+        }
+        precondition(panel.frame.height == 224 && carets.allSatisfy { !$0.isHidden && $0.alphaValue == 1 },
+                     "Both down carets must return when folded")
+        advanced.mouseEntered(with: event)
+        try await Task.sleep(for: .milliseconds(30))
+        advanced.mouseExited(with: event)
+        try await Task.sleep(for: .milliseconds(30))
+        advanced.mouseEntered(with: event)
+        try await Task.sleep(for: .milliseconds(750))
+        precondition(panel.frame.height == 320, "Advanced hover reversal must finish expanded")
+
+        let picker = RecordingCountdown.makeFolderPanel(directory: defaultFolder)
+        precondition(picker.canChooseDirectories && !picker.canChooseFiles &&
+                     !picker.allowsMultipleSelection && picker.canCreateDirectories,
+                     "Use the native, single-folder picker")
+        choose.performClick(nil)
+        try await Task.sleep(for: .milliseconds(50))
+        precondition(pickerDirectory == defaultFolder && !choose.isEnabled)
+        pointer.exit(content, event: event)
+        advanced.mouseExited(with: event)
+        try await Task.sleep(for: .milliseconds(3_200))
+        precondition(panel.isVisible && panel.frame.height == 320, "Folder selection must hold the HUD open and pause capture")
+        resolveFolder!.resume(returning: chosenFolder)
+        try await Task.sleep(for: .milliseconds(50))
+        precondition(preferences.outputDirectory.standardizedFileURL == chosenFolder.standardizedFileURL)
+        pointer.enter(content, event: event)
+        advanced.mouseEntered(with: event)
+        try await Task.sleep(for: .milliseconds(750))
+        precondition(label.toolTip == chosenFolder.path && reset.isEnabled)
+
+        choose.performClick(nil)
+        try await Task.sleep(for: .milliseconds(50))
+        resolveFolder!.resume(returning: nil)
+        try await Task.sleep(for: .milliseconds(50))
+        precondition(preferences.outputDirectory.standardizedFileURL == chosenFolder.standardizedFileURL,
+                     "Cancelling the folder dialog must preserve the chosen directory")
+        pointer.enter(content, event: event)
+        advanced.mouseEntered(with: event)
+        try await Task.sleep(for: .milliseconds(750))
+        reset.performClick(nil)
+        precondition(preferences.usesDefaultOutputDirectory && label.toolTip == defaultFolder.path)
+
+        choose.performClick(nil)
+        try await Task.sleep(for: .milliseconds(50))
+        countdown.cancel()
+        let selected = await result.value
+        precondition(selected == nil)
+        let next = Task { await countdown.run() }
+        try await Task.sleep(for: .milliseconds(100))
+        resolveFolder!.resume(returning: chosenFolder)
+        try await Task.sleep(for: .milliseconds(50))
+        precondition(preferences.usesDefaultOutputDirectory,
+                     "A cancelled run's folder dialog must not change the next recording's preferences")
+        countdown.cancel()
+        let nextResult = await next.value
+        precondition(nextResult == nil)
+
+        // Exercise the real NSOpenPanel callback as well as the simulated selection cases.
+        let native = RecordingCountdown(preferences: preferences, reduceMotion: { true },
+                                        pointerLocation: { pointer.location })
+        let nativeResult = Task { await native.run() }
+        try await Task.sleep(for: .milliseconds(100))
+        let nativeHUD = NSApp.windows.first { $0.isVisible && $0 is NSPanel }!
+        let nativeContent = nativeHUD.contentView!
+        pointer.enter(nativeContent, event: event)
+        let nativeAdvanced = descendants(nativeContent).first { $0.identifier?.rawValue == "advanced-settings" }!
+        nativeAdvanced.mouseEntered(with: event)
+        let nativeChoose = descendants(nativeContent).compactMap { $0 as? NSButton }
+            .first { $0.accessibilityLabel() == "Choose recordings folder" }!
+        nativeChoose.performClick(nil)
+        var openPanel: NSOpenPanel?
+        for _ in 0..<100 {
+            openPanel = NSApp.windows.compactMap { $0 as? NSOpenPanel }.first { $0.isVisible }
+            if openPanel != nil { break }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        precondition(openPanel != nil, "Choose folder must display the real macOS folder dialog")
+        openPanel!.cancel(nil)
+        try await Task.sleep(for: .milliseconds(100))
+        precondition(preferences.usesDefaultOutputDirectory, "Cancelling the native dialog must leave preferences unchanged")
+        native.cancel()
+        let cancelledNative = await nativeResult.value
+        precondition(cancelledNative == nil)
     }
 
     @MainActor

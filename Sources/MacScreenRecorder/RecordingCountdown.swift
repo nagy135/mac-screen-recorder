@@ -24,6 +24,17 @@ final class RecordingCountdown: NSObject {
     private let glass: CountdownHoverView
     private let countdownView = NSView()
     private let optionsView = CountdownOptionsView()
+    private let optionsBody = NSView()
+    private let advancedView = AdvancedHoverView()
+    private let advancedButton = NSButton()
+    private let leftSettingsCaret = NSImageView()
+    private let rightSettingsCaret = NSImageView()
+    private let folderClip = NSView()
+    private let folderBody = CountdownOptionsView()
+    private let folderLabel = NSTextField(labelWithString: "")
+    private let chooseFolderButton = NSButton()
+    private let defaultFolderButton = NSButton()
+    private var folderPanel: NSOpenPanel?
     private let number = NSTextField(labelWithString: "3")
     private let numberMotion = NSView()
     private let titleMotion = NSView()
@@ -49,14 +60,22 @@ final class RecordingCountdown: NSObject {
     private var transitionProgress = 0.0
     private var transitionVelocity = 0.0
     private var transitionTime = 0.0
-    private var transitionCenter = NSPoint.zero
+    private var transitionCenterX = 0.0
+    private var transitionTop = 0.0
+    private var showingAdvanced = false
+    private var advancedProgress = 0.0
+    private var advancedVelocity = 0.0
+    private let preferences: RecordingPreferences
+    private let chooseDirectory: ((URL) async -> URL?)?
     private let microphoneAuthorizationStatus: () -> AVAuthorizationStatus
     private let requestMicrophoneAccess: () async -> Bool
     private let reduceMotion: () -> Bool
     private let displays: () -> [Display]
     private let movePointer: (CGDirectDisplayID, NSPoint) -> Void
 
-    init(microphoneAuthorizationStatus: @escaping () -> AVAuthorizationStatus = {
+    init(preferences: RecordingPreferences = RecordingPreferences(),
+         chooseDirectory: ((URL) async -> URL?)? = nil,
+         microphoneAuthorizationStatus: @escaping () -> AVAuthorizationStatus = {
         AVCaptureDevice.authorizationStatus(for: .audio)
     }, requestMicrophoneAccess: @escaping () async -> Bool = {
         await AVCaptureDevice.requestAccess(for: .audio)
@@ -70,6 +89,8 @@ final class RecordingCountdown: NSObject {
         self.microphoneAuthorizationStatus = microphoneAuthorizationStatus
         self.requestMicrophoneAccess = requestMicrophoneAccess
         self.reduceMotion = reduceMotion
+        self.preferences = preferences
+        self.chooseDirectory = chooseDirectory
         self.displays = displays
         self.movePointer = movePointer
         let bounds = NSRect(x: 0, y: 0, width: 180, height: 184)
@@ -145,9 +166,12 @@ final class RecordingCountdown: NSObject {
         optionsView.wantsLayer = true
         optionsView.isHidden = true
         glass.addSubview(optionsView)
+        optionsBody.frame = NSRect(x: 0, y: 0, width: 240, height: 184)
+        optionsBody.wantsLayer = true
+        optionsView.addSubview(optionsBody)
         titleMotion.frame = NSRect(x: 0, y: 0, width: 240, height: 184)
         titleMotion.wantsLayer = true
-        optionsView.addSubview(titleMotion)
+        optionsBody.addSubview(titleMotion)
         addLabel("Audio", to: titleMotion,
                  frame: NSRect(x: 20, y: 148, width: 92, height: 20), size: 13, bold: true,
                  label: audioTitle)
@@ -165,7 +189,7 @@ final class RecordingCountdown: NSObject {
         nextDisplayButton.setAccessibilityLabel("Move to next display")
         nextDisplayButton.target = self
         nextDisplayButton.action = #selector(moveToNextDisplay)
-        optionsView.addSubview(nextDisplayButton)
+        optionsBody.addSubview(nextDisplayButton)
         cancelButton.frame = NSRect(x: 166, y: 146, width: 58, height: 24)
         cancelButton.title = "Cancel"
         cancelButton.font = .systemFont(ofSize: 11, weight: .semibold)
@@ -177,7 +201,7 @@ final class RecordingCountdown: NSObject {
         cancelButton.setAccessibilityLabel("Cancel recording")
         cancelButton.target = self
         cancelButton.action = #selector(cancelFromButton)
-        optionsView.addSubview(cancelButton)
+        optionsBody.addSubview(cancelButton)
         addAudioRow("Mac audio", symbol: "speaker.wave.2", y: 107, control: systemAudioSwitch,
                     action: #selector(systemAudioChanged))
         addAudioRow("Microphone", symbol: "mic", y: 71, control: microphoneSwitch,
@@ -194,6 +218,7 @@ final class RecordingCountdown: NSObject {
         settingsButton.action = #selector(openMicrophoneSettings)
         settingsButton.isHidden = true
         audioRows[1].addSubview(settingsButton)
+        configureAdvanced()
         NotificationCenter.default.addObserver(self, selector: #selector(screenParametersChanged),
                                                name: NSApplication.didChangeScreenParametersNotification, object: NSApp)
     }
@@ -207,6 +232,8 @@ final class RecordingCountdown: NSObject {
         microphoneSwitch.isEnabled = true
         microphoneSwitch.toolTip = "Record the default microphone"
         settingsButton.isHidden = true
+        chooseFolderButton.isEnabled = true
+        updateFolderLabel()
         showOptions(false)
         let attached = displays()
         guard let display = attached.first else { return nil }
@@ -248,7 +275,7 @@ final class RecordingCountdown: NSObject {
 
     @objc private func moveToNextDisplay() {
         guard continuation != nil, panel.isVisible, optionsView.acceptsInteraction,
-              !state.isWaitingForPermission else { return }
+              !state.isWaitingForPermission, !state.isChoosingFolder else { return }
         let attached = displays()
         nextDisplayButton.isHidden = attached.count < 2
         guard attached.count > 1 else { return }
@@ -274,13 +301,16 @@ final class RecordingCountdown: NSObject {
     private func placePanel(on display: Display) {
         displayID = display.id
         let frame = display.visibleFrame
-        transitionCenter = NSPoint(x: frame.midX, y: frame.midY)
-        panel.setFrameOrigin(NSPoint(x: frame.midX - panel.frame.width / 2,
-                                     y: frame.midY - panel.frame.height / 2))
+        transitionCenterX = frame.midX
+        transitionTop = (frame.midY + countdownView.frame.height / 2).rounded()
+        panel.setFrameOrigin(NSPoint(x: (frame.midX - panel.frame.width / 2).rounded(),
+                                     y: transitionTop - panel.frame.height))
     }
 
     private func finish(_ result: RecordingSelection?) {
         stopTransition()
+        folderPanel?.cancel(nil)
+        folderPanel = nil
         let pending = continuation
         continuation = nil
         timer?.cancel()
@@ -337,12 +367,26 @@ final class RecordingCountdown: NSObject {
         showingOptions = visible
         countdownView.setAccessibilityHidden(visible)
         optionsView.setAccessibilityHidden(!visible)
+        if !visible { showingAdvanced = false }
+        requestTransition()
+    }
+
+    private func setAdvanced(_ expanded: Bool) {
+        guard continuation != nil, showingOptions, !state.isChoosingFolder,
+              expanded != showingAdvanced else { return }
+        showingAdvanced = expanded
+        requestTransition()
+    }
+
+    private func requestTransition() {
         if transitionTimer == nil {
-            transitionCenter = NSPoint(x: panel.frame.midX, y: panel.frame.midY)
+            transitionCenterX = panel.frame.midX
+            transitionTop = panel.frame.maxY
         }
         guard panel.isVisible, !reduceMotion() else {
             stopTransition()
-            transitionProgress = visible ? 1 : 0
+            transitionProgress = showingOptions ? 1 : 0
+            advancedProgress = showingAdvanced ? 1 : 0
             applyTransition(settled: true)
             return
         }
@@ -366,19 +410,16 @@ final class RecordingCountdown: NSObject {
         let target = showingOptions ? 1.0 : 0.0
         if reduceMotion() {
             transitionProgress = target
+            advancedProgress = showingAdvanced ? 1 : 0
             stopTransition()
             applyTransition(settled: true)
             return
         }
-        // Exact critically damped spring; retarget without discarding position or velocity.
-        let displacement = transitionProgress - target
-        let coefficient = transitionVelocity + 19 * displacement
-        let decay = exp(-19 * delta)
-        transitionProgress = target + (displacement + coefficient * delta) * decay
-        transitionVelocity = (transitionVelocity - 19 * coefficient * delta) * decay
-        let settled = abs(target - transitionProgress) < 0.0005 && abs(transitionVelocity) < 0.008
+        let bodySettled = advanceSpring(&transitionProgress, velocity: &transitionVelocity, target: target, delta: delta)
+        let advancedSettled = advanceSpring(&advancedProgress, velocity: &advancedVelocity,
+                                           target: showingAdvanced ? 1 : 0, delta: delta)
+        let settled = bodySettled && advancedSettled
         if settled {
-            transitionProgress = target
             stopTransition()
         }
         applyTransition(settled: settled)
@@ -388,17 +429,41 @@ final class RecordingCountdown: NSObject {
         transitionTimer?.invalidate()
         transitionTimer = nil
         transitionVelocity = 0
+        advancedVelocity = 0
+    }
+
+    private func advanceSpring(_ progress: inout Double, velocity: inout Double,
+                               target: Double, delta: Double) -> Bool {
+        // Exact critically damped spring; retarget without discarding position or velocity.
+        let displacement = progress - target
+        let coefficient = velocity + 19 * displacement
+        let decay = exp(-19 * delta)
+        progress = target + (displacement + coefficient * delta) * decay
+        velocity = (velocity - 19 * coefficient * delta) * decay
+        if abs(target - progress) < 0.0005 && abs(velocity) < 0.008 {
+            progress = target
+            velocity = 0
+            return true
+        }
+        return false
     }
 
     private func applyTransition(settled: Bool) {
         let progress = min(1, max(0, transitionProgress))
-        let width = 180 + 60 * progress
+        // Keep the window and its content offsets on the same whole-point grid.
+        // Half-point window sizes were rounded separately from the child frames.
+        func aligned(_ value: Double) -> Double { value.rounded() }
+        let width = aligned(180 + 60 * progress)
+        let advanced = min(1, max(0, advancedProgress))
+        let height = aligned(184 + 40 * progress + 96 * advanced)
+        let bodyOffset = height - 184
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        panel.setFrame(NSRect(x: transitionCenter.x - width / 2, y: transitionCenter.y - 92,
-                              width: width, height: 184), display: true)
-        countdownView.frame = NSRect(x: (width - 180) / 2, y: 0, width: 180, height: 184)
-        optionsView.frame = NSRect(x: (width - 240) / 2, y: 0, width: 240, height: 184)
+        panel.setFrame(NSRect(x: aligned(transitionCenterX - width / 2), y: aligned(transitionTop) - height,
+                              width: width, height: height), display: false)
+        countdownView.frame = NSRect(x: (width - 180) / 2, y: bodyOffset, width: 180, height: 184)
+        optionsView.frame = NSRect(x: (width - 240) / 2, y: 0, width: 240, height: height)
+        optionsBody.frame = NSRect(x: 0, y: bodyOffset, width: 240, height: 184)
         countdownView.alphaValue = 1
         optionsView.alphaValue = 1
         numberMotion.alphaValue = 1 - smoothstep(0.04, 0.52, progress)
@@ -422,7 +487,22 @@ final class RecordingCountdown: NSObject {
             hint.alphaValue = smoothstep(0.61, 1, progress)
             hint.setFrameOrigin(NSPoint(x: hint.frame.minX, y: 21 - 5 * (1 - progress)))
         }
-        applySegments(progress: progress, width: width)
+        let revealedHeight = bodyOffset - aligned(40 * progress)
+        advancedView.frame = NSRect(x: 0, y: 0, width: 240, height: 40 + revealedHeight)
+        advancedView.alphaValue = smoothstep(0.61, 1, progress)
+        advancedButton.frame = NSRect(x: 44, y: 8 + revealedHeight, width: 152, height: 24)
+        advancedButton.setAccessibilityValue(showingAdvanced ? "Expanded" : "Collapsed")
+        for (caret, x) in [(leftSettingsCaret, 20.0), (rightSettingsCaret, 208.0)] {
+            caret.frame = NSRect(x: x, y: 13 + revealedHeight, width: 12, height: 14)
+            caret.alphaValue = 1 - smoothstep(0, 0.3, advanced)
+            caret.isHidden = advanced == 1
+        }
+        folderClip.frame = NSRect(x: 0, y: 0, width: 240, height: revealedHeight)
+        folderBody.frame = NSRect(x: 0, y: revealedHeight - 96, width: 240, height: 96)
+        folderBody.alphaValue = smoothstep(0.25, 0.9, advanced)
+        folderBody.acceptsInteraction = showingAdvanced && advanced > 0.65
+        folderBody.setAccessibilityHidden(!showingAdvanced)
+        applySegments(progress: progress, width: width, offset: bodyOffset)
         nextDisplayButton.alphaValue = cancelButton.alphaValue
         optionsView.acceptsInteraction = showingOptions && progress > 0.65
         if settled {
@@ -431,9 +511,10 @@ final class RecordingCountdown: NSObject {
             panel.invalidateShadow()
         }
         CATransaction.commit()
+        panel.displayIfNeeded()
     }
 
-    private func applySegments(progress: Double, width: Double) {
+    private func applySegments(progress: Double, width: Double, offset: Double) {
         let travel = smoothstep(0.04, 0.94, progress)
         let widen = smoothstep(0.28, 0.93, progress)
         let railWidth = 42 + 16 * widen
@@ -446,7 +527,7 @@ final class RecordingCountdown: NSObject {
         cancelButton.alphaValue = smoothstep(0.66, 0.96, progress)
         for (index, step) in steps.enumerated() {
             step.frame = NSRect(x: center.x - railWidth / 2 + Double(index) * (segmentWidth + gap),
-                                y: center.y - height / 2, width: segmentWidth + 0.25 * widen, height: height)
+                                y: offset + center.y - height / 2, width: segmentWidth + 0.25 * widen, height: height)
             let innerRadius = 2 * (1 - widen)
             let leftRadius = index == 0 ? 2 + 5 * widen : innerRadius
             let rightRadius = index == 2 ? 2 + 5 * widen : innerRadius
@@ -479,6 +560,126 @@ final class RecordingCountdown: NSObject {
     private func smoothstep(_ start: Double, _ end: Double, _ value: Double) -> Double {
         let progress = min(1, max(0, (value - start) / (end - start)))
         return progress * progress * (3 - 2 * progress)
+    }
+
+    private func configureAdvanced() {
+        advancedView.frame = NSRect(x: 0, y: 0, width: 240, height: 40)
+        advancedView.wantsLayer = true
+        advancedView.layer?.masksToBounds = true
+        advancedView.identifier = NSUserInterfaceItemIdentifier("advanced-settings")
+        advancedView.onHover = { [weak self] hovering in self?.setAdvanced(hovering) }
+        optionsView.addSubview(advancedView)
+        let divider = NSBox(frame: NSRect(x: 20, y: 39, width: 200, height: 1))
+        divider.boxType = .separator
+        divider.autoresizingMask = [.minYMargin]
+        advancedView.addSubview(divider)
+        advancedButton.title = "Settings"
+        advancedButton.font = .systemFont(ofSize: 12, weight: .semibold)
+        advancedButton.isBordered = false
+        advancedButton.alignment = .center
+        advancedButton.contentTintColor = .white.withAlphaComponent(0.8)
+        advancedButton.setAccessibilityLabel("Settings")
+        advancedButton.toolTip = "Hover or click to show more settings"
+        advancedButton.target = self
+        advancedButton.action = #selector(toggleAdvanced)
+        advancedView.addSubview(advancedButton)
+        for (caret, identifier) in [(leftSettingsCaret, "settings-caret-left"),
+                                    (rightSettingsCaret, "settings-caret-right")] {
+            caret.image = NSImage(systemSymbolName: "chevron.down", accessibilityDescription: nil)
+            caret.contentTintColor = .white.withAlphaComponent(0.65)
+            caret.identifier = NSUserInterfaceItemIdentifier(identifier)
+            caret.setAccessibilityElement(false)
+            advancedView.addSubview(caret)
+        }
+        folderClip.wantsLayer = true
+        folderClip.layer?.masksToBounds = true
+        advancedView.addSubview(folderClip)
+        folderBody.wantsLayer = true
+        folderClip.addSubview(folderBody)
+        addLabel("Save recordings to", to: folderBody,
+                 frame: NSRect(x: 20, y: 66, width: 200, height: 18), size: 11)
+        folderLabel.frame = NSRect(x: 20, y: 44, width: 200, height: 18)
+        folderLabel.font = .systemFont(ofSize: 11)
+        folderLabel.textColor = .white.withAlphaComponent(0.65)
+        folderLabel.lineBreakMode = .byTruncatingMiddle
+        folderLabel.maximumNumberOfLines = 1
+        folderLabel.setAccessibilityLabel("Recording output folder")
+        folderBody.addSubview(folderLabel)
+        chooseFolderButton.frame = NSRect(x: 20, y: 10, width: 116, height: 26)
+        chooseFolderButton.title = "Choose folder…"
+        chooseFolderButton.font = .systemFont(ofSize: 12)
+        chooseFolderButton.bezelStyle = .rounded
+        chooseFolderButton.setAccessibilityLabel("Choose recordings folder")
+        chooseFolderButton.target = self
+        chooseFolderButton.action = #selector(chooseOutputFolder)
+        folderBody.addSubview(chooseFolderButton)
+        defaultFolderButton.frame = NSRect(x: 144, y: 10, width: 76, height: 26)
+        defaultFolderButton.title = "Use default"
+        defaultFolderButton.font = .systemFont(ofSize: 11)
+        defaultFolderButton.isBordered = false
+        defaultFolderButton.contentTintColor = .white.withAlphaComponent(0.75)
+        defaultFolderButton.target = self
+        defaultFolderButton.action = #selector(resetOutputFolder)
+        defaultFolderButton.toolTip = preferences.defaultOutputDirectory.path
+        folderBody.addSubview(defaultFolderButton)
+        updateFolderLabel()
+    }
+
+    private func updateFolderLabel() {
+        folderLabel.stringValue = (preferences.outputDirectory.path as NSString).abbreviatingWithTildeInPath
+        folderLabel.toolTip = preferences.outputDirectory.path
+        folderLabel.setAccessibilityValue(preferences.outputDirectory.path)
+        defaultFolderButton.isEnabled = !preferences.usesDefaultOutputDirectory
+    }
+
+    @objc private func toggleAdvanced() { setAdvanced(!showingAdvanced) }
+
+    @objc private func resetOutputFolder() {
+        preferences.resetOutputDirectory()
+        updateFolderLabel()
+    }
+
+    @objc private func chooseOutputFolder() {
+        guard continuation != nil, !state.isChoosingFolder else { return }
+        state.setChoosingFolder(true)
+        chooseFolderButton.isEnabled = false
+        restartTimer()
+        let currentRun = runID
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let selected: URL?
+            if let chooseDirectory {
+                selected = await chooseDirectory(preferences.outputDirectory)
+            } else {
+                let picker = Self.makeFolderPanel(directory: preferences.outputDirectory)
+                folderPanel = picker
+                NSApp.activate(ignoringOtherApps: true)
+                let response = await picker.begin()
+                if folderPanel === picker { folderPanel = nil }
+                selected = response == .OK ? picker.url : nil
+            }
+            guard runID == currentRun, continuation != nil else { return }
+            if let selected { preferences.outputDirectory = selected }
+            chooseFolderButton.isEnabled = true
+            updateFolderLabel()
+            state.setChoosingFolder(false)
+            state.setHovering(glass.containsMouse)
+            showOptions(state.isPaused)
+            restartTimer()
+        }
+    }
+
+    static func makeFolderPanel(directory: URL) -> NSOpenPanel {
+        let picker = NSOpenPanel()
+        picker.title = "Choose recordings folder"
+        picker.prompt = "Choose"
+        picker.canChooseDirectories = true
+        picker.canChooseFiles = false
+        picker.allowsMultipleSelection = false
+        picker.canCreateDirectories = true
+        picker.directoryURL = directory
+        picker.level = .modalPanel
+        return picker
     }
 
     @objc private func systemAudioChanged() {
@@ -548,7 +749,7 @@ final class RecordingCountdown: NSObject {
                              control: NSSwitch, action: Selector) {
         let row = NSView(frame: NSRect(x: 20, y: y, width: 200, height: 30))
         row.wantsLayer = true
-        optionsView.addSubview(row)
+        optionsBody.addSubview(row)
         audioRows.append(row)
         let image = NSImageView(frame: NSRect(x: 0, y: 5, width: 18, height: 20))
         image.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
@@ -566,14 +767,14 @@ final class RecordingCountdown: NSObject {
         let group = NSView(frame: NSRect(x: x, y: 21, width: width, height: 20))
         let title = action == .save ? "Stop and save" : "Stop and trim"
         group.toolTip = "\(title) (\(action.label)); cancels during countdown"
-        let destination = action == .save ? "Finder" : "LosslessCut"
+        let destination = action == .save ? "Finder" : "Video Editor"
         let label = NSTextField(labelWithString: "\(action.label) → \(destination)")
         label.frame = NSRect(x: 0, y: 1, width: width, height: 18)
         label.font = .systemFont(ofSize: 10, weight: .medium)
         label.textColor = NSColor.white.withAlphaComponent(0.4)
         label.setAccessibilityLabel("\(title): Command Option Shift \(action.label.last!)")
         group.addSubview(label)
-        optionsView.addSubview(group)
+        optionsBody.addSubview(group)
         shortcutHints.append(group)
     }
 }
@@ -585,6 +786,25 @@ private final class CountdownOptionsView: NSView {
     override func hitTest(_ point: NSPoint) -> NSView? {
         acceptsInteraction ? super.hitTest(point) : nil
     }
+}
+
+@MainActor
+private final class AdvancedHoverView: NSView {
+    var onHover: ((Bool) -> Void)?
+    private var hoverArea: NSTrackingArea?
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let hoverArea { removeTrackingArea(hoverArea) }
+        let area = NSTrackingArea(rect: .zero,
+                                  options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+                                  owner: self, userInfo: nil)
+        addTrackingArea(area)
+        hoverArea = area
+    }
+
+    override func mouseEntered(with event: NSEvent) { onHover?(true) }
+    override func mouseExited(with event: NSEvent) { onHover?(false) }
 }
 
 @MainActor

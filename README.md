@@ -1,6 +1,6 @@
 # Mac Screen Recorder
 
-A small native macOS menu bar app: open it for a floating **3, 2, 1** countdown, then record. Click the red dot or press **⌘⌥⇧S** to stop and reveal the saved H.264 MP4 in Finder. Press **⌘⌥⇧T** instead to stop and open the recording in LosslessCut, ready to trim. Videos are saved in `~/Documents/Videos`; the recorder quits after opening the destination.
+A small native macOS menu bar app: open it for a floating **3, 2, 1** countdown, then record. Click the red dot or press **⌘⌥⇧S** to stop and reveal the saved H.264 MP4 in Finder. Press **⌘⌥⇧T** instead to stop and open [Video Editor](https://github.com/nagy135/video-editor). Videos are saved in `~/Documents` by default, with a configurable folder under **Settings**; the recorder quits after revealing the saved file or launching the editor.
 
 No ffmpeg, conversion, recording window, Dock icon, or third-party dependencies.
 
@@ -25,21 +25,32 @@ The installer builds the camera-icon app, signs it with a persistent local certi
 
 On first launch, allow **Screen & System Audio Recording** in System Settings → Privacy & Security. macOS may require you to quit and reopen the app after granting access. Documents access may also need approval. Once capture is ready, a small centered widget shows 3, 2, 1 for one second each, then disappears before recording starts. It does not take keyboard focus. Click the menu bar dot or press either stop shortcut during the countdown to cancel without creating a recording or opening another app.
 
-Hover over the countdown to replace it with audio controls and pause it. The compact panel shows muted **Finder** and **LosslessCut** shortcut hints (**⌘⌥⇧S** / **⌘⌥⇧T**) along the bottom; either shortcut cancels while the countdown is running. Click the red **Cancel** button at the top right to cancel without creating a recording. Enable **Mac audio** to include the Mac's sound, **Microphone** to include the default input device, or both. Both switches start off for each recording. Moving away restarts the full **3, 2, 1** countdown with your choices; hovering again lets you revise them. The controls stay paused while macOS asks for microphone permission. If access is denied, the microphone switch stays off and a warning icon opens its System Settings permission page. System audio and microphone audio are included in the MP4 through native ScreenCaptureKit recording.
+Hover over the countdown to replace it with audio controls and pause it. The compact panel shows muted **Finder** and **Video Editor** shortcut hints (**⌘⌥⇧S** / **⌘⌥⇧T**) along the bottom; either shortcut cancels while the countdown is running. Click the red **Cancel** button at the top right to cancel without creating a recording. Enable **Mac audio** to include the Mac's sound, **Microphone** to include the default input device, or both. Both switches start off for each recording. Moving away restarts the full **3, 2, 1** countdown with your choices; hovering again lets you revise them. The controls stay paused while macOS asks for microphone permission. If access is denied, the microphone switch stays off and a warning icon opens its System Settings permission page. System audio and microphone audio are included in the MP4 through native ScreenCaptureKit recording.
 
 With multiple displays, click the monitor button with up and down arrows beside **Cancel** to move the countdown and pointer to the next display. Click again to keep cycling. Move the pointer off the panel to start the countdown on the display you want to record.
 
 The centered glass widens while the three red countdown segments travel upward and merge into the Cancel button. Moving away reverses the same motion smoothly, returning the segments to the countdown. macOS Reduce Motion makes the change immediate.
 
+Below the audio controls, hover **Settings** to expand its settings downward. The folded row has a down caret on each side; the carets disappear when expanded. Clicking Settings also toggles it. **Choose folder…** opens the standard macOS folder dialog; the selected folder becomes the destination for this recording and future launches. The countdown stays paused while the dialog is open, and cancelling the dialog keeps the previous choice. **Use default** restores `~/Documents`. The folder path is saved locally using Foundation's `UserDefaults`; MP4 files are written directly into that folder, with the same collision-safe filenames.
+
 - **Red dot:** recording. Click it (either mouse button) or press **Command + Option + Shift + S** anywhere to stop.
-- **Stop and trim:** press **Command + Option + Shift + T** to finalize the MP4 and open it in LosslessCut. The first stop request chooses the destination; repeated shortcuts during saving do not switch it.
+- **Stop and trim:** press **Command + Option + Shift + T** to finalize the MP4 and open Video Editor. The first stop request chooses the destination; repeated shortcuts during saving do not switch it.
 - **Orange dot:** starting or finalizing the MP4. A stop during startup cancels capture or stops it as soon as startup completes.
-- **After saving:** the normal stop opens Finder with the saved video selected; the trim shortcut opens LosslessCut with that video. Open the recorder again for another recording.
+- **After saving:** the normal stop opens Finder with the saved video selected; the trim shortcut opens Video Editor with that video. Open the recorder again for another recording.
 - **Files:** local timestamps such as `2026-10-27_10-45-12-345.mp4`. Collisions receive `-2`, `-3`, etc.; existing videos are preserved.
 
 The app records the **display selected in the countdown and the cursor**, with optional **Mac audio and microphone**, at up to 30 fps in SDR. The countdown starts on the main display. Retina resolution is preserved up to a 3840 × 2160 bounding box; larger, portrait, and ultrawide screens are scaled proportionally to fit. The menu bar is part of the captured display. macOS may also show its own capture indicator or permission reminders.
 
-Install the optional trim editor with `brew install --cask losslesscut`. The recorder supports the Homebrew/GitHub and Mac App Store bundle identifiers, plus the standard `/Applications` and `~/Applications` locations. It opens the completed file through macOS LaunchServices, with no AppleScript, Accessibility, or Automation permission required. If LosslessCut is missing or cannot launch, the original MP4 remains saved, Finder reveals it, and the recorder shows the error. Trimming/exporting is performed by you in LosslessCut; the recorder never overwrites the original file.
+Trimming and speed changes run in the separate [Video Editor](https://github.com/nagy135/video-editor) app. Install it once from its sibling checkout:
+
+```sh
+cd ../video-editor
+./scripts/install.sh
+```
+
+The trim shortcut locates `Video Editor.app` by bundle identifier or in `/Applications` / `~/Applications`, launches a fresh instance with the saved MP4 path as its argument, and exits. It requires no AppleScript, Accessibility, or Automation permission. If the editor is missing or fails to launch, Finder reveals the original MP4 and the recorder shows an error. The normal save shortcut does not need the editor.
+
+For standalone editing, run `"/Applications/Video Editor.app/Contents/MacOS/VideoEditor" /path/to/video.mp4`. See the editor repository for trimming, speed curves, zoom, scrubbing, and export controls.
 
 ## How it saves MP4 directly
 
@@ -67,7 +78,14 @@ open -W "dist/Mac Screen Recorder.app" --args --smoke-test
 
 Check the resulting `.mp4` in QuickTime or, optionally, with `ffprobe`. Also test a normal launch followed by the global shortcut and another launch followed by a dot click. Confirm that the dot disappears only after saving, each file plays through its end, and repeated stop presses do not interrupt finalization.
 
-To exercise the trim destination automatically after a three-second recording, use `--smoke-test-trim` instead of `--smoke-test`. This creates a real MP4 and opens LosslessCut with it. Both stop shortcuts also cancel the startup countdown without opening an editor or creating a recording.
+To exercise the trim destination automatically after a three-second recording, use `--smoke-test-trim` instead of `--smoke-test`. This creates a real MP4 and opens Video Editor with it. Both stop shortcuts also cancel the startup countdown without opening an editor or creating a recording.
+
+To verify the separate editor handoff without recording the desktop (requires Video Editor installed and an existing video):
+
+```sh
+xcrun swiftc -parse-as-library Sources/MacScreenRecorder/VideoEditorLauncher.swift scripts/test-editor-handoff.swift -o dist/test-editor-handoff
+./dist/test-editor-handoff "/path/to/video.mp4"
+```
 
 The Carbon routing check registers both shortcuts, sends app-local hotkey events to verify their distinct actions, rejects unrelated identifiers, and verifies cleanup. Run it while the recorder is stopped:
 
@@ -82,9 +100,9 @@ Swift tests cover filename collisions, folder errors, encoder-safe capture dimen
 ./scripts/test-countdown.sh
 ```
 
-The HUD check saves images in `dist/` for layout inspection and checks the red-segment morph, Cancel capsule alignment, centered resizing, rapid reversals, and Reduce Motion, including changes during an animation. Add `--capture-window` to save composited HUD-only screenshots when screen-recording permission is already available. Its microphone permission checks use simulated responses and do not change macOS permissions. These checks do not replace a real recording test with macOS permission granted. To check audio manually, record with each combination of switches, play a sound for Mac audio, speak into the microphone, and confirm playback includes only the sources you enabled.
+The HUD check saves images in `dist/` for layout inspection and checks the red-segment morph, Cancel capsule alignment, top-anchored resizing, rapid reversals, and Reduce Motion, including changes during an animation. It also checks Settings hover/reversal, folder selection/cancellation/reset, and countdown pausing while choosing a folder. Add `--capture-window` to save composited HUD-only screenshots when screen-recording permission is already available. Folder and microphone permission responses are simulated; folder tests use isolated preference suites and do not change your saved destination or macOS permissions. These checks do not replace a real recording test with macOS permission granted. To check audio manually, record with each combination of switches, play a sound for Mac audio, speak into the microphone, and confirm playback includes only the sources you enabled.
 
-For a three-second capture through the production recorder without opening Finder, run `./scripts/test-audio-recording.sh` (audio off), add `--system-audio`, add `--microphone`, or add both. This writes a real MP4 into `~/Documents/Videos` and prints its path. Microphone checks require permission already granted to the launching context; they do not request it.
+For a three-second capture through the production recorder without opening Finder, run `./scripts/test-audio-recording.sh` (audio off), add `--system-audio`, add `--microphone`, or add both. This writes a real MP4 into `~/Documents` and prints its path. Microphone checks require permission already granted to the launching context; they do not request it.
 
 The build script packages a standalone `.app` with a camera icon in `dist/`. No Xcode project generator is required; `Package.swift` can also be opened in Xcode.
 
@@ -113,3 +131,5 @@ macOS retains control over first-use consent, revoked permissions, and periodic 
 Set `SIGNING_IDENTITY` to use your own existing certificate instead. `SIGNING_IDENTITY=- ./scripts/build.sh` produces an ad-hoc test artifact; the installer rejects it. Public binary distribution should use Developer ID signing and notarization. The default certificate is local to this Mac and is not an Apple Developer ID.
 
 GitHub Actions runs tests, builds the app on macOS, and uploads a zipped app artifact. Downloaded ad-hoc builds may be blocked by Gatekeeper; building locally is the supported initial installation path.
+
+Editor code and its media export tests live in the separate `video-editor` repository.

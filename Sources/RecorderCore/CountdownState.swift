@@ -3,10 +3,11 @@ public struct CountdownState: Sendable {
     public private(set) var remainingSeconds = 3
     public private(set) var isHovering = false
     public private(set) var isWaitingForPermission = false
+    public private(set) var isChoosingFolder = false
 
     public init() {}
 
-    public var isPaused: Bool { isHovering || isWaitingForPermission }
+    public var isPaused: Bool { isHovering || isWaitingForPermission || isChoosingFolder }
     public var isComplete: Bool { remainingSeconds == 0 }
 
     public mutating func setHovering(_ hovering: Bool) {
@@ -24,5 +25,11 @@ public struct CountdownState: Sendable {
     public mutating func tick() {
         guard !isPaused, !isComplete else { return }
         remainingSeconds -= 1
+    }
+
+    public mutating func setChoosingFolder(_ choosing: Bool) {
+        guard !isComplete, choosing != isChoosingFolder else { return }
+        isChoosingFolder = choosing
+        remainingSeconds = 3
     }
 }
