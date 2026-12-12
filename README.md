@@ -31,6 +31,14 @@ Hover over the countdown to replace it with audio controls and pause it. The com
 
 With multiple displays, click the monitor button with up and down arrows beside **Cancel** to move the countdown and pointer to the next display. Click again to keep cycling. Move the pointer off the panel to start the countdown on the display you want to record.
 
+**Record part of a display** — Hover over the countdown and click **Select area** (the viewfinder beside the display switcher or **Cancel**). Drag a rectangle anywhere on that display. The countdown stays paused while you adjust the frame, and the toolbar shows the output size in pixels.
+
+- Drag inside the frame to move it. Drag outside it to draw a new frame.
+- Open **Free** and choose **16:9**, **1:1**, or **9:16**. The frame shrinks to fit the chosen shape while keeping its top-left corner fixed. Dragging a handle returns to free resizing.
+- Click **Record** to start a fresh three-second countdown. Press **Esc** during those three seconds to adjust the same frame again. During selection, **Esc** or **×** cancels without saving.
+
+The selected area applies only to this recording. Audio choices stay in effect. **Disable video** hides the area button.
+
 The centered glass widens while the three red countdown segments travel upward and merge into the Cancel button. Moving away reverses the same motion smoothly, returning the segments to the countdown. macOS Reduce Motion makes the change immediate.
 
 Below the audio controls, hover **Settings** to expand its settings downward. The folded row has a down caret on each side; the carets disappear when expanded. Clicking Settings also toggles it. **Choose folder…** opens the standard macOS folder dialog; the selected folder becomes the destination for this recording and future launches. The countdown stays paused while the dialog is open, and cancelling the dialog keeps the previous choice. **Use default** restores `~/Documents`. The folder path is saved locally using Foundation's `UserDefaults`. MP4 and MP3 files are written directly into that folder, with the same collision-safe filenames.
@@ -41,7 +49,7 @@ Below the audio controls, hover **Settings** to expand its settings downward. Th
 - **After saving:** the normal stop opens Finder with the saved recording selected. The trim shortcut opens Video Editor for MP4s. Open the recorder again for another recording.
 - **Files:** local timestamps such as `2026-10-27_10-45-12-345.mp4`. Collisions receive `-2`, `-3`, etc.; existing recordings are preserved.
 
-In video mode, the app records the **display selected in the countdown and the cursor**, with optional **Mac audio and microphone**, at up to 30 fps in SDR. The countdown starts on the main display. Retina resolution is preserved up to a 3840 × 2160 bounding box; larger, portrait, and ultrawide screens are scaled proportionally to fit. The menu bar is part of the captured display. macOS may also show its own capture indicator or permission reminders.
+In video mode, the app records the **selected display or area and the cursor**, with optional **Mac audio and microphone**, at up to 30 fps in SDR. The countdown starts on the main display. Retina resolution is preserved up to a 3840 × 2160 bounding box. Larger, portrait, and ultrawide frames are scaled proportionally to fit. The menu bar is recorded only if it falls inside the captured region. macOS may also show its own capture indicator or permission reminders.
 
 Trimming and speed changes run in the separate [Video Editor](https://github.com/nagy135/video-editor) app. Install it once from its sibling checkout:
 
@@ -58,7 +66,7 @@ For standalone editing, run `"/Applications/Video Editor.app/Contents/MacOS/Vide
 
 Audio-only mode attaches only the selected audio outputs to ScreenCaptureKit. It still uses the app’s Screen & System Audio Recording permission. The recorder converts incoming audio to 48 kHz stereo, aligns the sources by timestamp, and writes a 192 kbps MP3 using [SwiftMP3](https://github.com/mierau/swift-mp3). Swift Package Manager fetches the encoder at build time. No video frames are written or passed to the encoder.
 
-`SCStream` captures the display. On macOS 15+, `SCRecordingOutput` handles live encoding and file writing with `videoCodecType = .h264` and `outputFileType = .mp4`. It is attached **before** starting capture so the first frame is included.
+`SCStream` captures the display. For an area recording, `SCStreamConfiguration.sourceRect` limits capture to the selected rectangle before encoding. On macOS 15+, `SCRecordingOutput` handles live encoding and file writing with `videoCodecType = .h264` and `outputFileType = .mp4`. It is attached **before** starting capture so the first frame is included.
 
 Stopping calls `stopCapture()`. The app retains the capture objects until `recordingOutputDidFinishRecording`, which signals that the MP4 is ready. Finalization takes a short time; there is no post-recording transcode. Force Quit, a crash, or power loss can leave an incomplete MP4. On errors, any partial file is retained, and the app shows the error rather than claiming it saved successfully.
 
@@ -103,6 +111,8 @@ Swift tests encode and decode generated tones for all three audio-only combinati
 ```sh
 ./scripts/test-countdown.sh
 ```
+
+Use `./scripts/test-countdown.sh --area-only` to exercise the selection toolbar, frame movement, resizing, aspect ratios, Escape, and display removal without recording the desktop.
 
 The HUD check saves images in `dist/` for layout inspection and checks the red-segment morph, Cancel capsule alignment, top-anchored resizing, rapid reversals, and Reduce Motion, including changes during an animation. It also checks Settings hover/reversal, folder selection/cancellation/reset, and countdown pausing while choosing a folder. Add `--capture-window` to save composited HUD-only screenshots when screen-recording permission is already available. Folder and microphone permission responses are simulated; folder tests use isolated preference suites and do not change your saved destination or macOS permissions. These checks do not replace a real recording test with macOS permission granted. To check audio manually, record with each combination of switches, play a sound for Mac audio, speak into the microphone, and confirm playback includes only the sources you enabled.
 

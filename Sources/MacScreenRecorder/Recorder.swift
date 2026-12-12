@@ -69,7 +69,7 @@ final class Recorder: NSObject, SCStreamDelegate, SCRecordingOutputDelegate {
             }
 
             var selectedDisplay = content.displays.first { $0.displayID == selection.displayID }
-            if selectedDisplay == nil {
+            if selectedDisplay == nil || selection.area != nil {
                 // A monitor can be connected while the countdown is open.
                 let updatedContent = try await SCShareableContent.excludingDesktopWindows(
                     false, onScreenWindowsOnly: true
@@ -88,10 +88,17 @@ final class Recorder: NSObject, SCStreamDelegate, SCRecordingOutputDelegate {
             let config = SCStreamConfiguration()
             format = selection.format
             if format == .mp4 {
-                let dimensions = CaptureDimensions(
-                    width: Int(filter.contentRect.width * CGFloat(filter.pointPixelScale)),
-                    height: Int(filter.contentRect.height * CGFloat(filter.pointPixelScale))
-                )
+                let scale = CGFloat(filter.pointPixelScale)
+                let dimensions: CaptureDimensions
+                if let area = selection.area {
+                    let bounds = CGRect(origin: .zero, size: filter.contentRect.size)
+                    guard !area.rect.isEmpty, bounds.contains(area.rect) else { throw RecordingError.invalidArea }
+                    config.sourceRect = area.rect
+                    dimensions = area.dimensions(scale: scale)
+                } else {
+                    dimensions = CaptureDimensions(width: Int(filter.contentRect.width * scale),
+                                                   height: Int(filter.contentRect.height * scale))
+                }
                 config.width = dimensions.width
                 config.height = dimensions.height
                 config.minimumFrameInterval = CMTime(value: 1, timescale: 30)
@@ -248,7 +255,7 @@ final class Recorder: NSObject, SCStreamDelegate, SCRecordingOutputDelegate {
 }
 
 enum RecordingError: LocalizedError {
-    case permission, microphonePermission, noMicrophone, noDisplay, unsupportedFormat
+    case permission, microphonePermission, noMicrophone, noDisplay, invalidArea, unsupportedFormat
 
     var errorDescription: String? {
         switch self {
@@ -260,6 +267,8 @@ enum RecordingError: LocalizedError {
             "No microphone is available. Connect a microphone or turn off Microphone in the countdown's audio controls."
         case .noDisplay:
             "No display is available to record. Connect a display and reopen the app."
+        case .invalidArea:
+            "The selected area no longer fits the display. Reopen the app and select the area again."
         case .unsupportedFormat:
             "This Mac does not report support for recording H.264 MP4 files."
         }

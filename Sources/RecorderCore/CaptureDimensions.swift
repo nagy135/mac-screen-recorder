@@ -1,4 +1,6 @@
 public struct CaptureDimensions: Equatable, Sendable {
+    static let maxWidth = 3840
+    static let maxHeight = 2160
     public let width: Int
     public let height: Int
 
@@ -7,7 +9,7 @@ public struct CaptureDimensions: Equatable, Sendable {
     public init(width: Int, height: Int) {
         let sourceWidth = max(2, width)
         let sourceHeight = max(2, height)
-        let scale = min(1, 3840.0 / Double(sourceWidth), 2160.0 / Double(sourceHeight))
+        let scale = min(1, Double(Self.maxWidth) / Double(sourceWidth), Double(Self.maxHeight) / Double(sourceHeight))
         self.width = max(2, Int(Double(sourceWidth) * scale) / 2 * 2)
         self.height = max(2, Int(Double(sourceHeight) * scale) / 2 * 2)
     }
