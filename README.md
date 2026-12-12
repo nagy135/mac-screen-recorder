@@ -1,8 +1,21 @@
 # Mac Screen Recorder
 
-A small native macOS menu bar app: open it for a floating **3, 2, 1** countdown, then record. Click the red dot or press **⌘⌥⇧S** to stop and reveal the saved MP4 or MP3 in Finder. Press **⌘⌥⇧T** instead to stop and open [Video Editor](https://github.com/nagy135/video-editor). Recordings are saved in `~/Documents` by default, with a configurable folder under **Settings**; the recorder quits after revealing the saved file or launching the editor.
+A small native macOS menu bar app. Open it to start a floating **3, 2, 1** countdown, then record. Click the red dot to stop and reveal the saved MP4 or MP3 in Finder. Recordings go to `~/Documents` by default. Choose another folder under **Settings**. The recorder quits after revealing the file or opening it in [Video Editor](#install-video-editor-optional).
 
 The app encodes recordings as you go. No separate encoder installation, recording window, or Dock icon is needed.
+
+## Keyboard shortcuts
+
+The two stop shortcuts work system-wide while the recorder is running. **⌘⌥⇧** means **Command + Option + Shift**.
+
+| Shortcut | When | Action |
+| --- | --- | --- |
+| **⌘⌥⇧S** | Recording video | Stop and reveal the MP4 in Finder. |
+| **⌘⌥⇧T** | Recording video | Stop and open the saved MP4 in [Video Editor](#install-video-editor-optional). |
+| **⌘⌥⇧S** or **⌘⌥⇧T** | Recording audio only | Stop and reveal the MP3 in Finder. |
+| **⌘⌥⇧S** or **⌘⌥⇧T** | During the countdown | Cancel without saving a file or opening another app. |
+| **Return** | Selecting an area | Apply the selection and return to the countdown. |
+| **Esc** | Selecting an area | Clear the selection and return to the countdown with the whole display selected. |
 
 ## Preview
 
@@ -53,14 +66,21 @@ Below the audio controls, hover **Settings** to expand its settings downward. Th
 
 In video mode, the app records the **selected display or area and the cursor**, with optional **Mac audio and microphone**, at up to 30 fps in SDR. The countdown starts on the main display. Retina resolution is preserved up to a 3840 × 2160 bounding box. Larger, portrait, and ultrawide frames are scaled proportionally to fit. The menu bar is recorded only if it falls inside the captured region. macOS may also show its own capture indicator or permission reminders.
 
-Trimming and speed changes run in the separate [Video Editor](https://github.com/nagy135/video-editor) app. Install it once from its sibling checkout:
+## Install Video Editor (optional)
+
+[Video Editor](https://github.com/nagy135/video-editor) is a separate macOS app for trimming, cropping, and changing playback speed. It preserves the original recording. You only need it if you want **⌘⌥⇧T** to open your MP4 for editing.
+
+The editor requires macOS 15 or later and Xcode 16 or later with Swift 6 and the command line tools. In Terminal, start in the folder where you want to keep the editor's source code and run the following commands.
 
 ```sh
-cd ../video-editor
+git clone https://github.com/nagy135/video-editor.git
+cd video-editor
 ./scripts/install.sh
 ```
 
-The trim shortcut locates `Video Editor.app` by bundle identifier or in `/Applications` / `~/Applications`, launches a fresh instance with the saved MP4 path as its argument, and exits. It requires no AppleScript, Accessibility, or Automation permission. If the editor is missing or fails to launch, Finder reveals the original MP4 and the recorder shows an error. The normal save shortcut does not need the editor.
+The installer builds `/Applications/Video Editor.app` and leaves it closed. Press **⌘⌥⇧T** while recording video to save the MP4 and open it in a new editor instance.
+
+The recorder finds the editor by bundle identifier or in `/Applications` or `~/Applications`. No AppleScript, Accessibility, or Automation permission is required. If the editor is missing or fails to launch, Finder reveals the original MP4 and the recorder shows an error.
 
 For standalone editing, run `"/Applications/Video Editor.app/Contents/MacOS/VideoEditor" /path/to/video.mp4`. See the editor repository for trimming, speed curves, zoom, scrubbing, and export controls.
 
