@@ -63,7 +63,7 @@ final class RecordingCountdown: NSObject {
     private let settingsButton = NSButton()
     private var steps: [NSView] = []
     private var audioRows: [NSView] = []
-    private var shortcutHints: [NSView] = []
+    private let stopHint = NSTextField(labelWithString: "")
     private var state = CountdownState()
     private var audio = RecordingAudioSettings() {
         didSet { updateVideoOption() }
@@ -92,6 +92,7 @@ final class RecordingCountdown: NSObject {
     private let movePointer: (CGDirectDisplayID, NSPoint) -> Void
 
     init(preferences: RecordingPreferences = RecordingPreferences(),
+         shortcutAvailable: Bool = true,
          chooseDirectory: ((URL) async -> URL?)? = nil,
          microphoneAuthorizationStatus: @escaping () -> AVAuthorizationStatus = {
         AVCaptureDevice.authorizationStatus(for: .audio)
@@ -172,6 +173,7 @@ final class RecordingCountdown: NSObject {
         addLabel("Hover for options", to: countdownView,
                  frame: NSRect(x: 10, y: 5, width: 160, height: 14), size: 10, centered: true,
                  label: hoverHint)
+        if !shortcutAvailable { hoverHint.stringValue = "Stop with the menu bar dot" }
         for index in 0..<3 {
             let step = NSView(frame: NSRect(x: 69 + index * 16, y: 25, width: 10, height: 4))
             step.wantsLayer = true
@@ -237,8 +239,13 @@ final class RecordingCountdown: NSObject {
                     action: #selector(updateVideoOption))
         disableVideoSwitch.toolTip = "Save audio only as an MP3"
         addLabel("MP3", to: audioRows[2], frame: NSRect(x: 122, y: 7, width: 32, height: 16), size: 10)
-        addShortcutHint(action: .save, width: 88)
-        addShortcutHint(action: .trim, width: 116)
+        stopHint.stringValue = shortcutAvailable
+            ? "\(GlobalShortcut.label) to stop or cancel"
+            : "Click the menu bar dot to stop or cancel"
+        stopHint.font = .systemFont(ofSize: 10, weight: .medium)
+        stopHint.textColor = NSColor.white.withAlphaComponent(0.6)
+        stopHint.alignment = .center
+        optionsBody.addSubview(stopHint)
         settingsButton.frame = NSRect(x: 137, y: 5, width: 18, height: 20)
         settingsButton.image = NSImage(systemSymbolName: "exclamationmark.circle", accessibilityDescription: nil)
         settingsButton.isBordered = false
@@ -555,7 +562,7 @@ final class RecordingCountdown: NSObject {
             row.alphaValue = smoothstep(index == 0 ? 0.44 : 0.53, index == 0 ? 0.91 : 0.98, progress)
             row.setFrameOrigin(NSPoint(x: 20, y: 107 - 36 * Double(index) - (index == 0 ? 7 : 9) * (1 - progress)))
         }
-        layoutShortcutHints(progress: progress)
+        layoutStopHint(progress: progress)
         let revealedHeight = bodyOffset - aligned(40 * progress)
         advancedView.frame = NSRect(x: 0, y: 0, width: 240, height: 40 + revealedHeight)
         advancedView.alphaValue = smoothstep(0.61, 1, progress)
@@ -758,18 +765,13 @@ final class RecordingCountdown: NSObject {
         let audioOnly = disableVideoSwitch.state == .on
         areaButton.isHidden = audioOnly
         startingLabel.stringValue = audioOnly ? "Starting audio (MP3)" : "Starting recording"
-        layoutShortcutHints(progress: transitionProgress)
+        layoutStopHint(progress: transitionProgress)
     }
 
-    private func layoutShortcutHints(progress: Double) {
-        let audioOnly = disableVideoSwitch.state == .on
-        shortcutHints[1].isHidden = audioOnly
+    private func layoutStopHint(progress: Double) {
         let y = (audio.hasAudio ? 9.0 : 21.0) - 5 * (1 - progress)
-        for (index, hint) in shortcutHints.enumerated() {
-            hint.alphaValue = smoothstep(0.61, 1, progress)
-            let x = index == 0 ? (audioOnly ? 76.0 : 12.0) : 112.0
-            hint.setFrameOrigin(NSPoint(x: x, y: y))
-        }
+        stopHint.alphaValue = smoothstep(0.61, 1, progress)
+        stopHint.frame = NSRect(x: 8, y: y, width: 224, height: 18)
     }
 
     @objc private func systemAudioChanged() {
@@ -851,21 +853,6 @@ final class RecordingCountdown: NSObject {
         control.action = action
         control.setAccessibilityLabel(title)
         row.addSubview(control)
-    }
-
-    private func addShortcutHint(action: GlobalShortcut.Action, width: CGFloat) {
-        let group = NSView(frame: NSRect(x: 0, y: 0, width: width, height: 20))
-        let title = action == .save ? "Stop and save" : "Stop and trim"
-        group.toolTip = "\(title) (\(action.label)); cancels during countdown"
-        let destination = action == .save ? "Finder" : "Video Editor"
-        let label = NSTextField(labelWithString: "\(action.label) → \(destination)")
-        label.frame = NSRect(x: 0, y: 1, width: width, height: 18)
-        label.font = .systemFont(ofSize: 10, weight: .medium)
-        label.textColor = NSColor.white.withAlphaComponent(0.4)
-        label.setAccessibilityLabel("\(title): Command Option Shift \(action.label.last!)")
-        group.addSubview(label)
-        optionsBody.addSubview(group)
-        shortcutHints.append(group)
     }
 }
 

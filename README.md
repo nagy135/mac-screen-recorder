@@ -1,6 +1,6 @@
 # Mac Screen Recorder
 
-A small native macOS menu bar app. Open it to start a floating **3, 2, 1** countdown, then record. Click the red dot to stop and reveal the saved MP4 or MP3 in Finder. Recordings go to `~/Documents` by default. Choose another folder under **Settings**. The recorder quits after revealing the file or opening it in [Video Editor](#install-video-editor-optional).
+A small native macOS menu bar app. Open it to start a floating **3, 2, 1** countdown, then record. Press **⌘⌥⇧D** or click the red dot to stop. For video, press **↑** to show the saved MP4 in Finder or **↓** to trim it in Video Editor. Audio-only recordings open in Finder. Recordings go to `~/Documents` by default. Choose another folder under **Settings**. The recorder quits after revealing the file or opening it in [Video Editor](#install-video-editor-optional).
 
 The app encodes recordings as you go. No separate encoder installation, recording window, or Dock icon is needed.
 
@@ -14,14 +14,16 @@ Hover over the countdown to pause it and choose what to record. Move the pointer
 
 ## Keyboard shortcuts
 
-The two stop shortcuts work system-wide while the recorder is running. **⌘⌥⇧** means **Command + Option + Shift**.
+Use any launcher to open the app. For example, assign **⌘⌥⇧R** in Raycast. The recorder itself registers just **⌘⌥⇧D** (Command + Option + Shift + D for Done) during startup and recording. If that shortcut is taken, the countdown still runs. Click the menu bar dot to cancel or stop.
 
 | Shortcut | When | Action |
 | --- | --- | --- |
-| **⌘⌥⇧S** | Recording video | Stop and reveal the MP4 in Finder. |
-| **⌘⌥⇧T** | Recording video | Stop and open the saved MP4 in [Video Editor](#install-video-editor-optional). |
-| **⌘⌥⇧S** or **⌘⌥⇧T** | Recording audio only | Stop and reveal the MP3 in Finder. |
-| **⌘⌥⇧S** or **⌘⌥⇧T** | During the countdown | Cancel without saving a file or opening another app. |
+| **⌘⌥⇧D** | During the countdown | Cancel without saving. |
+| **⌘⌥⇧D** | Recording video | Stop, save the MP4 and focus the destination panel. |
+| **⌘⌥⇧D** | Recording audio only | Stop and reveal the MP3 in Finder. |
+| **↑** | Destination panel | Reveal the saved MP4 in Finder. |
+| **↓** | Destination panel | Open the saved MP4 in [Video Editor](#install-video-editor-optional). |
+| **Esc** | Destination panel | Keep the MP4 and close the panel without opening another app. |
 | **Return** | Selecting an area | Apply the selection and return to the countdown. |
 | **Esc** | Selecting an area | Clear the selection and return to the countdown with the whole display selected. |
 
@@ -36,11 +38,11 @@ open "/Applications/Mac Screen Recorder.app"
 
 The installer builds the camera-icon app, signs it with a persistent local certificate, and installs it into `/Applications`. It does not launch the app or start recording. Run the same script after pulling updates. Stop an active recording before installing.
 
-On first launch, allow **Screen & System Audio Recording** in System Settings → Privacy & Security. macOS may require you to quit and reopen the app after granting access. Documents access may also need approval. Once capture is ready, a small centered widget shows 3, 2, 1 for one second each, then disappears before recording starts. It does not take keyboard focus. Click the menu bar dot or press either stop shortcut during the countdown to cancel without creating a recording or opening another app.
+On first launch, allow **Screen & System Audio Recording** in System Settings → Privacy & Security. macOS may require you to quit and reopen the app after granting access. Documents access may also need approval. Once capture is ready, a small centered widget shows 3, 2, 1 for one second each, then disappears before recording starts. It does not take keyboard focus. Click the menu bar dot or press **⌘⌥⇧D** during the countdown to cancel without creating a recording or opening another app.
 
-Hover over the countdown to replace it with audio controls and pause it. The compact panel shows muted **Finder** and **Video Editor** shortcut hints (**⌘⌥⇧S** / **⌘⌥⇧T**) along the bottom; either shortcut cancels while the countdown is running. Click the red **Cancel** button at the top right to cancel without creating a recording. Enable **Mac audio** to include the Mac's sound, **Microphone** to include the default input device, or both. Both switches start off for each recording. Moving away restarts the full **3, 2, 1** countdown with your choices; hovering again lets you revise them. The controls stay paused while macOS asks for microphone permission. If access is denied, the microphone switch stays off and a warning icon opens its System Settings permission page. With video enabled, ScreenCaptureKit includes the selected audio in the MP4.
+Hover over the countdown to replace it with audio controls and pause it. The bottom of the panel shows how to stop or cancel. Click the red **Cancel** button at the top right to cancel without creating a recording. Enable **Mac audio** to include the Mac's sound, **Microphone** to include the default input device, or both. Both switches start off for each recording. Moving away restarts the full **3, 2, 1** countdown with your choices; hovering again lets you revise them. The controls stay paused while macOS asks for microphone permission. If access is denied, the microphone switch stays off and a warning icon opens its System Settings permission page. With video enabled, ScreenCaptureKit includes the selected audio in the MP4.
 
-**Audio only** — Turn on either audio source to reveal **Disable video** below the microphone switch. Enable it to save an MP3. Choose **Microphone** alone for voice notes, **Mac audio** alone for system sound, or both for a single mix. Turning off the last source hides and resets **Disable video**. Each new recording starts with video enabled. Click the red dot or press either stop shortcut to reveal the MP3 in Finder.
+**Audio only** — Turn on either audio source to reveal **Disable video** below the microphone switch. Enable it to save an MP3. Choose **Microphone** alone for voice notes, **Mac audio** alone for system sound, or both for a single mix. Turning off the last source hides and resets **Disable video**. Each new recording starts with video enabled. Click the red dot or press **⌘⌥⇧D** to reveal the MP3 in Finder.
 
 With multiple displays, click the monitor button with up and down arrows beside **Cancel** to move the countdown and pointer to the next display. Click again to keep cycling. Move the pointer off the panel to start the countdown on the display you want to record.
 
@@ -58,17 +60,16 @@ The centered glass widens while the three red countdown segments travel upward a
 
 Below the audio controls, hover **Settings** to expand its settings downward. The folded row has a down caret on each side; the carets disappear when expanded. Clicking Settings also toggles it. **Choose folder…** opens the standard macOS folder dialog; the selected folder becomes the destination for this recording and future launches. The countdown stays paused while the dialog is open, and cancelling the dialog keeps the previous choice. **Use default** restores `~/Documents`. The folder path is saved locally using Foundation's `UserDefaults`. MP4 and MP3 files are written directly into that folder, with the same collision-safe filenames.
 
-- **Red dot:** recording. Click it (either mouse button) or press **Command + Option + Shift + S** anywhere to stop.
-- **Stop and trim:** press **Command + Option + Shift + T** to finalize the MP4 and open Video Editor. The first stop request chooses the destination; repeated shortcuts during saving do not switch it.
-- **Orange dot:** starting or finalizing the recording. A stop during startup cancels capture or stops it as soon as startup completes.
-- **After saving:** the normal stop opens Finder with the saved recording selected. The trim shortcut opens Video Editor for MP4s. Open the recorder again for another recording.
+- The **red dot** means recording. Click it with either mouse button or press **⌘⌥⇧D** to stop.
+- The **orange dot** means starting or saving. A stop during startup cancels capture or stops it as soon as startup completes.
+- Once the MP4 is saved, the **destination panel** takes keyboard focus. Press **↑** or **↓** once, or click a row. The arrow keys work only in this panel. Click the green menu bar dot to bring the panel back into focus.
 - **Files:** local timestamps such as `2026-10-27_10-45-12-345.mp4`. Collisions receive `-2`, `-3`, etc.; existing recordings are preserved.
 
 In video mode, the app records the **selected display or area and the cursor**, with optional **Mac audio and microphone**, at up to 30 fps in SDR. The countdown starts on the main display. Retina resolution is preserved up to a 3840 × 2160 bounding box. Larger, portrait, and ultrawide frames are scaled proportionally to fit. The menu bar is recorded only if it falls inside the captured region. macOS may also show its own capture indicator or permission reminders.
 
 ## Install Video Editor (optional)
 
-[Video Editor](https://github.com/nagy135/video-editor) is a separate macOS app for trimming, cropping, and changing playback speed. It preserves the original recording. You only need it if you want **⌘⌥⇧T** to open your MP4 for editing.
+[Video Editor](https://github.com/nagy135/video-editor) is a separate macOS app for trimming, cropping, and changing playback speed. It preserves the original recording. You only need it to trim a saved MP4.
 
 The editor requires macOS 15 or later and Xcode 16 or later with Swift 6 and the command line tools. In Terminal, start in the folder where you want to keep the editor's source code and run the following commands.
 
@@ -78,7 +79,7 @@ cd video-editor
 ./scripts/install.sh
 ```
 
-The installer builds `/Applications/Video Editor.app` and leaves it closed. Press **⌘⌥⇧T** while recording video to save the MP4 and open it in a new editor instance.
+The installer builds `/Applications/Video Editor.app` and leaves it closed. Press **↓** in the destination panel to open the saved MP4 in a new editor instance.
 
 The recorder finds the editor by bundle identifier or in `/Applications` or `~/Applications`. No AppleScript, Accessibility, or Automation permission is required. If the editor is missing or fails to launch, Finder reveals the original MP4 and the recorder shows an error.
 
@@ -112,7 +113,7 @@ open -W "dist/Mac Screen Recorder.app" --args --smoke-test
 
 Check the resulting `.mp4` in QuickTime or, optionally, with `ffprobe`. Also test a normal launch followed by the global shortcut and another launch followed by a dot click. Confirm that the dot disappears only after saving, each file plays through its end, and repeated stop presses do not interrupt finalization.
 
-To exercise the trim destination automatically after a three-second recording, use `--smoke-test-trim` instead of `--smoke-test`. This creates a real MP4 and opens Video Editor with it. Both stop shortcuts also cancel the startup countdown without opening an editor or creating a recording.
+To exercise the trim destination automatically after a three-second recording, use `--smoke-test-trim` instead of `--smoke-test`. This creates a real MP4 and opens Video Editor with it. The stop shortcut also cancels the startup countdown without opening an editor or creating a recording.
 
 To verify the separate editor handoff without recording the desktop (requires Video Editor installed and an existing video):
 
@@ -121,10 +122,10 @@ xcrun swiftc -parse-as-library Sources/MacScreenRecorder/VideoEditorLauncher.swi
 ./dist/test-editor-handoff "/path/to/video.mp4"
 ```
 
-The Carbon routing check registers both shortcuts, sends app-local hotkey events to verify their distinct actions, rejects unrelated identifiers, and verifies cleanup. Run it while the recorder is stopped:
+The shortcut check verifies registration, event routing, cleanup, a simulated conflict and keyboard focus in the destination panel. It uses app-local events without recording the desktop. Run it while the recorder is stopped:
 
 ```sh
-xcrun swiftc -parse-as-library Sources/MacScreenRecorder/GlobalShortcut.swift scripts/test-shortcuts.swift -o dist/test-shortcuts
+xcrun swiftc -parse-as-library Sources/MacScreenRecorder/{GlobalShortcut,RecordingDestinationPanel}.swift scripts/test-shortcuts.swift -o dist/test-shortcuts
 ./dist/test-shortcuts
 ```
 

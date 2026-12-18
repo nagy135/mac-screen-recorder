@@ -23,12 +23,12 @@ struct MacScreenRecorderApp {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private let preferences = RecordingPreferences()
     private lazy var recorder = Recorder(preferences: preferences)
-    private lazy var countdown = RecordingCountdown(preferences: preferences)
+    private lazy var countdown = RecordingCountdown(preferences: preferences, shortcutAvailable: shortcut != nil)
     private var statusItem: NSStatusItem?
     private var shortcut: GlobalShortcut?
     private var terminationPending = false
     private var smokeTestScheduled = false
-    private var completionAction: GlobalShortcut.Action?
+    private var destinationPanel: RecordingDestinationPanel?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         StartupTiming.mark("application_ready")
@@ -40,6 +40,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             button.sendAction(on: [.leftMouseUp, .rightMouseUp])
             button.setAccessibilityLabel("Mac Screen Recorder")
         }
+        shortcut = GlobalShortcut { [weak self] in self?.stopRecording() }
         updateIndicator(.starting)
 
         recorder.onPhaseChange = { [weak self] phase in self?.updateIndicator(phase) }
@@ -51,24 +52,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             Task { @MainActor in await self?.finishRecording(url) }
         }
         recorder.onFailure = { [weak self] error in self?.showError(error) }
-        do {
-            shortcut = try GlobalShortcut { [weak self] action in self?.requestStop(action) }
-        } catch {
-            showError(error)
-            return
-        }
         Task { await recorder.start() }
     }
 
     @objc private func stopRecording() {
-        requestStop(.save)
-    }
-
-    private func requestStop(_ action: GlobalShortcut.Action) {
-        // The first stop request determines the destination, even if more keys
-        // arrive while the file is being finalized.
-        guard completionAction == nil, !recorder.isFinished else { return }
-        completionAction = action
+        if let destinationPanel {
+            destinationPanel.makeKeyAndOrderFront(nil)
+            return
+        }
+        guard !recorder.isFinished else { return }
         countdown.cancel()
         recorder.stop()
     }
@@ -77,7 +69,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         shortcut?.unregister()
         if let url {
             NSLog("Saved recording: %@", url.path)
-            if completionAction == .trim, recorder.format == .mp4 {
+            switch await chooseDestination() {
+            case .editor:
                 do {
                     try await VideoEditorLauncher.open(url)
                 } catch {
@@ -89,30 +82,44 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     NSApp.activate(ignoringOtherApps: true)
                     alert.runModal()
                 }
-            } else {
+            case .finder:
                 NSWorkspace.shared.activateFileViewerSelecting([url])
+            case nil:
+                break
             }
         }
         quit()
     }
 
+    private func chooseDestination() async -> RecordingDestinationPanel.Destination? {
+        guard !terminationPending, recorder.format == .mp4 else { return .finder }
+        if smokeTestScheduled {
+            return CommandLine.arguments.contains("--smoke-test-trim") ? .editor : .finder
+        }
+        let panel = RecordingDestinationPanel()
+        destinationPanel = panel
+        defer { destinationPanel = nil }
+        return await panel.choose()
+    }
+
     private func updateIndicator(_ phase: Recorder.Phase) {
         let color: NSColor
         let text: String
+        let stopControl = shortcut == nil ? "click the dot" : "click the dot or press \(GlobalShortcut.label)"
         switch phase {
         case .starting:
             color = .systemOrange
-            text = "Starting recording — click, ⌘⌥⇧S or ⌘⌥⇧T to cancel"
+            text = "Starting recording — \(stopControl) to cancel"
         case .recording:
             color = .systemRed
             text = recorder.format == .mp3
-                ? "Recording audio — click, ⌘⌥⇧S or ⌘⌥⇧T to save MP3"
-                : "Recording — click or ⌘⌥⇧S to save; ⌘⌥⇧T to edit the video"
+                ? "Recording audio — \(stopControl) to save MP3"
+                : "Recording — \(stopControl) to stop and choose Finder or Video Editor"
             if (CommandLine.arguments.contains("--smoke-test") || CommandLine.arguments.contains("--smoke-test-trim")), !smokeTestScheduled {
                 smokeTestScheduled = true
                 Task {
                     try? await Task.sleep(for: .seconds(3))
-                    requestStop(CommandLine.arguments.contains("--smoke-test-trim") ? .trim : .save)
+                    stopRecording()
                 }
             }
         case .stopping:
@@ -165,7 +172,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if terminationPending {
             NSApp.reply(toApplicationShouldTerminate: true)
         } else {
-            // No active recording exists when shortcut registration fails.
             NSApp.delegate = nil
             NSApp.terminate(nil)
         }

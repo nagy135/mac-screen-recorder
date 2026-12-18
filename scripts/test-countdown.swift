@@ -61,6 +61,9 @@ struct CountdownCheck {
                 try await saveWindowSnapshot(panel, to: "dist/countdown-morph-window.png")
                 try await Task.sleep(for: .milliseconds(650))
                 precondition(panel.frame.width == 240, "Hover must expand the HUD")
+                precondition(descendants(content).compactMap { $0 as? NSTextField }.contains {
+                    $0.stringValue == "⌘⌥⇧D to stop or cancel" && !$0.isHiddenOrHasHiddenAncestor
+                })
                 precondition(abs(panel.frame.midX - center.x) < 1 && abs(panel.frame.maxY - top) < 1,
                              "Morph must keep the HUD's horizontal center and top edge fixed")
                 precondition(countdownView.isHidden, "Settling must hide outgoing countdown content")
@@ -184,7 +187,8 @@ struct CountdownCheck {
     private static func checkReducedMotion(event: NSEvent) async throws {
         var reduced = false
         let pointer = TestPointer()
-        let countdown = RecordingCountdown(reduceMotion: { reduced }, pointerLocation: { pointer.location })
+        let countdown = RecordingCountdown(shortcutAvailable: false, reduceMotion: { reduced },
+                                           pointerLocation: { pointer.location })
         let result = Task { await countdown.run() }
         try await Task.sleep(for: .milliseconds(100))
         let panel = NSApp.windows.first { $0.isVisible && $0 is NSPanel }!
@@ -199,8 +203,12 @@ struct CountdownCheck {
                      "Reduced motion must leave no content blur filters")
         pointer.exit(content, event: event)
         precondition(panel.frame.width == 180, "Reduce Motion must return to countdown immediately")
+        let labels = descendants(content).compactMap { $0 as? NSTextField }
+        precondition(labels.contains { $0.stringValue == "Stop with the menu bar dot" && !$0.isHiddenOrHasHiddenAncestor })
         pointer.enter(content, event: event)
         precondition(panel.frame.width == 240, "Reduce Motion must open settings immediately")
+        precondition(labels.contains { $0.stringValue == "Click the menu bar dot to stop or cancel" && !$0.isHiddenOrHasHiddenAncestor })
+        precondition(!labels.contains { $0.stringValue.contains(GlobalShortcut.label) })
         let advanced = descendants(content).first { $0.identifier?.rawValue == "advanced-settings" }!
         advanced.mouseEntered(with: event)
         precondition(panel.frame.height == 320, "Reduce Motion must expand Advanced immediately")

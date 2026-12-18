@@ -26,7 +26,7 @@ Sources: [SCRecordingOutput](https://developer.apple.com/documentation/screencap
 
 AppKit's `NSStatusItem` provides a clickable menu bar item. `LSUIElement = true` makes the bundle an agent app with no Dock icon. A small non-template image preserves a red recording dot in either menu bar appearance; orange distinguishes startup and file finalization.
 
-Use the system `RegisterEventHotKey` API for **Command + Option + Shift + S**. It registers a specific global shortcut rather than monitoring arbitrary keystrokes, and does not need an Accessibility event tap. Exclusive registration lets startup report a shortcut conflict before recording begins. Its virtual key code follows the physical ANSI S key position; non-QWERTY layouts may label that key differently.
+The recorder uses `RegisterEventHotKey` for **Command + Option + Shift + D**. Exclusive registration leaves an existing binding alone. If registration fails, the menu bar dot still works. The virtual key code follows the physical ANSI D key position, which may have a different label on non-QWERTY layouts. The destination panel takes keyboard focus and handles its own arrow keys. Neither operation needs an Accessibility event tap.
 
 Sources: [NSStatusItem](https://developer.apple.com/documentation/appkit/nsstatusitem), [LSUIElement](https://developer.apple.com/documentation/bundleresources/information-property-list/lsuielement), and the `RegisterEventHotKey` documentation in Apple's installed `CarbonEvents.h` SDK header.
 

@@ -36,7 +36,7 @@ The development-session capture checks do not prove that the installed app has r
 
 - First-launch permission grant from the app's permanent install location.
 - Stop by clicking the menu bar dot.
-- Stop with **⌘⌥⇧S** while another application is active, including confirmation on non-QWERTY layouts.
+- Stop with **⌘⌥⇧D** while another application is active, including confirmation on non-QWERTY layouts. Check that **↑** reveals the MP4 in Finder and **↓** opens Video Editor without a mouse click.
 
 ## LosslessCut stop destination (v0.4.0)
 
