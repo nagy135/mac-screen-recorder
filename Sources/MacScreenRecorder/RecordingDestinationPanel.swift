@@ -2,7 +2,7 @@ import AppKit
 import Carbon.HIToolbox
 import SwiftUI
 
-/// The MP4 is already safe on disk. Only this panel handles the arrow keys.
+/// The recording is already safe on disk. Only this panel handles the arrow keys.
 @MainActor
 final class RecordingDestinationPanel: NSPanel {
     enum Destination { case finder, editor }

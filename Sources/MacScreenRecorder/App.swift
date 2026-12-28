@@ -92,7 +92,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func chooseDestination() async -> RecordingDestinationPanel.Destination? {
-        guard !terminationPending, recorder.format == .mp4 else { return .finder }
+        guard !terminationPending else { return .finder }
         if smokeTestScheduled {
             return CommandLine.arguments.contains("--smoke-test-trim") ? .editor : .finder
         }
@@ -112,9 +112,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             text = "Starting recording — \(stopControl) to cancel"
         case .recording:
             color = .systemRed
-            text = recorder.format == .mp3
-                ? "Recording audio — \(stopControl) to save MP3"
-                : "Recording — \(stopControl) to stop and choose Finder or Video Editor"
+            let status = recorder.format == .mp3 ? "Recording audio" : "Recording"
+            text = "\(status) — \(stopControl) to stop and choose Finder or Video Editor"
             if (CommandLine.arguments.contains("--smoke-test") || CommandLine.arguments.contains("--smoke-test-trim")), !smokeTestScheduled {
                 smokeTestScheduled = true
                 Task {
