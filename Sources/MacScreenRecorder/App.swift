@@ -84,6 +84,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
             case .finder:
                 NSWorkspace.shared.activateFileViewerSelecting([url])
+            case .trash:
+                do {
+                    try FileManager.default.trashItem(at: url, resultingItemURL: nil)
+                } catch {
+                    let alert = NSAlert(error: error)
+                    alert.messageText = "Could not move recording to Trash"
+                    alert.informativeText = "\(error.localizedDescription)\n\n\(url.path)"
+                    NSApp.activate(ignoringOtherApps: true)
+                    alert.runModal()
+                }
             case nil:
                 break
             }
@@ -113,7 +123,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case .recording:
             color = .systemRed
             let status = recorder.format == .mp3 ? "Recording audio" : "Recording"
-            text = "\(status) — \(stopControl) to stop and choose Finder or Video Editor"
+            text = "\(status) — \(stopControl) to stop and choose what to do with the recording"
             if (CommandLine.arguments.contains("--smoke-test") || CommandLine.arguments.contains("--smoke-test-trim")), !smokeTestScheduled {
                 smokeTestScheduled = true
                 Task {

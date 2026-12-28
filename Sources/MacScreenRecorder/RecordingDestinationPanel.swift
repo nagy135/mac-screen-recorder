@@ -2,10 +2,10 @@ import AppKit
 import Carbon.HIToolbox
 import SwiftUI
 
-/// The recording is already safe on disk. Only this panel handles the arrow keys.
+/// The recording is already safe on disk. Only this panel handles the destination shortcuts.
 @MainActor
 final class RecordingDestinationPanel: NSPanel {
-    enum Destination { case finder, editor }
+    enum Destination { case finder, editor, trash }
 
     private var selection: CheckedContinuation<Destination?, Never>?
     override var canBecomeKey: Bool { true }
@@ -42,6 +42,10 @@ final class RecordingDestinationPanel: NSPanel {
             case kVK_UpArrow: finish(.finder)
             case kVK_DownArrow: finish(.editor)
             case kVK_Escape: finish(nil)
+            case _ where event.charactersIgnoringModifiers?.lowercased() == "q"
+                && event.modifierFlags.isDisjoint(with: [.command, .option, .control, .shift, .function])
+                && !event.isARepeat:
+                finish(.trash)
             default: super.sendEvent(event)
             }
         } else {
@@ -64,15 +68,28 @@ private struct DestinationView: View {
     var body: some View {
         VStack(spacing: 6) {
             HStack(spacing: 7) {
-                Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
-                Text("Recording saved").fontWeight(.semibold)
-                Spacer()
                 Button { choose(nil) } label: {
                     Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
                 }
                 .buttonStyle(.plain)
                 .help("Dismiss (Esc)")
-                .accessibilityLabel("Dismiss")
+                .accessibilityLabel("Dismiss and keep recording")
+                Text("Recording saved").fontWeight(.semibold)
+                Spacer()
+                Button(role: .destructive) { choose(.trash) } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "trash.fill")
+                        Text("Q")
+                    }
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 10)
+                    .frame(height: 26)
+                    .background(Color.red, in: RoundedRectangle(cornerRadius: 7))
+                }
+                .buttonStyle(.plain)
+                .help("Move recording to Trash (Q)")
+                .accessibilityLabel("Move recording to Trash, Q")
             }
             .padding(.horizontal, 8)
             .frame(height: 28)
